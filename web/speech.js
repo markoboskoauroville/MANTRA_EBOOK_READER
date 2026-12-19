@@ -210,8 +210,10 @@ function make(i) {
   if (!st.made.has(key)) {
     const text = st.sents[i].text
     const req = { type: 'sentence', text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, book: getBook() }   // v5: text already squeezed
-    // one at a time, in reading order: the local engine makes one clip at a time anyway
-    const p = st.chain.catch(() => {}).then(async () => {
+    // LOCAL: one at a time, in reading order (the engine makes one clip at a time anyway). v10: EDGE and LIVE are network
+    // calls that wait on the service (Edge: 2.5-7 s before its first byte), so they are asked side by side, not chained
+    const local = req.engine === 'local'
+    const p = (local ? st.chain.catch(() => {}) : Promise.resolve()).then(async () => {
       const t0 = performance.now()
       const r = await ask(req)
       // v3 leftover 3: LOCAL slower than the voice (made in more than 70 % of the clip's length): make 6 ahead, not 3
@@ -221,7 +223,7 @@ function make(i) {
       }
       return r
     })
-    st.chain = p
+    if (local) st.chain = p
     st.made.set(key, p)
   }
   return st.made.get(key)
@@ -229,7 +231,7 @@ function make(i) {
 
 let aheadLocal = 3
 function ahead(i) {
-  const n = prefs.engine === 'local' ? aheadLocal : 2
+  const n = prefs.engine === 'local' ? aheadLocal : prefs.engine === 'edge' ? 4 : 2
   for (let k = 1; k <= n && i + k < st.sents.length; k++) make(i + k)
 }
 
