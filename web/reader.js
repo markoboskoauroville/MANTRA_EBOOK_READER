@@ -91,7 +91,10 @@ function keys(e) {
   if (e.key === ' ') { e.preventDefault(); readToggle() }               // v3: Space reads aloud / pauses
   else if (e.key === '[') readStep(-1)
   else if (e.key === ']') readStep(1)
-  else if (e.key === 'Escape') { if (document.body.classList.contains('bare')) setBare(false); else settings(false) }   // v26: the bar back
+  else if (e.key === 'Escape') {
+    // v26: the bar back; v27: the page takes the key, so macOS does not also leave full screen (UI back, still full screen)
+    if (document.body.classList.contains('bare')) { e.preventDefault(); e.stopPropagation(); setBare(false) } else settings(false)
+  }
   else if (['ArrowLeft', 'PageUp', 'h'].includes(e.key)) view?.goLeft()
   else if (['ArrowRight', 'PageDown', 'l'].includes(e.key)) { e.preventDefault(); view?.goRight() }
 }
@@ -268,11 +271,12 @@ startOutStrip()
 const DOUBLE_MS = () => window.mantraDoubleMs || 500          // the Mac's own double-click time, given by the app at start
 let clickTimer = 0, downAt = null
 const CONTROL = 'a,button,input,select,textarea,label,summary,[role=button],[contenteditable]'
-function pageDown(e) { downAt = { x: e.screenX, y: e.screenY } }
+// v27: a click that only clears a selection left on the page does not toggle either
+function pageDown(e) { downAt = { x: e.screenX, y: e.screenY, sel: !!e.target?.ownerDocument?.getSelection?.()?.toString().trim() } }
 function pageClick(e) {
   if (e.button !== 0 || e.detail > 1 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
   if (e.target?.closest?.(CONTROL)) return
-  if (downAt && Math.hypot(e.screenX - downAt.x, e.screenY - downAt.y) > 4) return       // a drag
+  if (downAt && (downAt.sel || Math.hypot(e.screenX - downAt.x, e.screenY - downAt.y) > 4)) return   // a drag, or a deselect
   if (e.target?.ownerDocument?.getSelection?.()?.toString().trim()) return                 // text selected
   clearTimeout(clickTimer)
   clickTimer = setTimeout(() => { if (view) readToggle() }, DOUBLE_MS())
