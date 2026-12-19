@@ -3,7 +3,7 @@
 // {type:'open'} and {type:'place', key, cfi, fraction} back through webkit.messageHandlers.mantra.
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './foliate/view.js'
-import { initSpeech, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, settings } from './speech.js'
+import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, settings } from './speech.js'
 
 const $ = s => document.querySelector(s)
 const native = window.webkit?.messageHandlers?.mantra
@@ -60,11 +60,14 @@ function relocate({ detail }) {
   $('#where').textContent = (tocItem?.label ? tocItem.label.trim().slice(0, 40) + ' · ' : '') + pct
   for (const a of document.querySelectorAll('#toc a')) a.classList.toggle('here', a.dataset.href === tocItem?.href)
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => {
-    if (!cfi) return
-    if (native) post({ type: 'place', key, cfi, fraction })
-    else localStorage['place:' + key] = cfi
-  }, 400)
+  if (reading()) return                      // while reading aloud, the place is the sentence being read (speech.js)
+  saveTimer = setTimeout(() => savePlace(cfi), 400)
+}
+
+function savePlace(cfi) {
+  if (!cfi) return
+  if (native) post({ type: 'place', key, cfi })
+  else localStorage['place:' + key] = cfi
 }
 
 function keys(e) {
@@ -144,4 +147,4 @@ document.addEventListener('keydown', keys)
 window.mantraFont = setFont
 const u = new URLSearchParams(location.search).get('url')
 if (u) open(u, decodeURIComponent(u.split('/').pop()), u)
-initSpeech(() => view, () => key).finally(() => post({ type: 'ready' }))
+initSpeech(() => view, () => key, savePlace).finally(() => post({ type: 'ready' }))

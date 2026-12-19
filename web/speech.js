@@ -15,7 +15,7 @@ const BLOCKS = 'p,div,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,dd,dt,figcaption,pre
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.2, 1.4, 1.6]
 const MAX = 900                                   // a sentence longer than this is read in parts, cut at a word
 
-let getView = () => null, getBook = () => ''
+let getView = () => null, getBook = () => '', savePlace = () => {}
 let prefs = { engine: 'live', voice: 'gwyneth', model: 'pocket', speed: 1 }   // LOCAL = gwyneth (Marko, 19.12.2026)
 let st = { playing: false, sents: [], idx: 0, doc: null, section: -1, token: 0, made: new Map(), chain: Promise.resolve(),
            marks: [], w: -1, raf: 0, turning: false, loaded: false, stepped: false }
@@ -119,6 +119,12 @@ function onPage(r) {
   try { return loc.range.comparePoint(r.endContainer, r.endOffset) >= 0 && loc.range.comparePoint(r.startContainer, r.startOffset) <= 0 } catch { return false }
 }
 
+// the reading place is the sentence being read (not the page's first line, which can be half a hyphenated word)
+function place(s) {
+  try { savePlace(getView().getCFI(st.section, range(s.s, s.s))) } catch {}
+}
+export const reading = () => st.playing || st.loaded
+
 // ---------- the player ----------
 function current() {
   const view = getView()
@@ -177,9 +183,11 @@ async function playAt(i) {
   light('mantra-word')
   light('mantra-sent', range(s.s, s.e))
   await follow(range(s.s, Math.min(s.e, s.s + 1)))
+  place(s)
   say(prefs.engine === 'local' ? 'preparing the local voice…' : '')
+  const made = make(i)                          // this sentence first, then the ones after it
   ahead(i)
-  const r = await make(i)
+  const r = await made
   if (my !== st.token) return
   if (!r?.ok) return failed(r)
   say('')
@@ -331,8 +339,8 @@ export function settings(show = true) {
   if (show) refresh()
 }
 
-export async function initSpeech(viewGetter, bookGetter) {
-  getView = viewGetter; getBook = bookGetter
+export async function initSpeech(viewGetter, bookGetter, placeSaver) {
+  getView = viewGetter; getBook = bookGetter; savePlace = placeSaver
   $('#readBtn').onclick = toggle
   $('#prevSent').onclick = () => step(-1)
   $('#nextSent').onclick = () => step(1)
