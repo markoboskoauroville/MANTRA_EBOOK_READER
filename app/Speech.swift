@@ -243,10 +243,17 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     // MARK: small helpers
+    // v29 (R6): URLSession.shared allows 6 connections to one host; sentences made ahead filled them and Play's sentence
+    // waited behind. The page now keeps at most 6 made ahead + the one Play needs; this session allows 16.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.httpMaximumConnectionsPerHost = 16
+        return URLSession(configuration: c)
+    }()
     private func send(_ req: URLRequest) -> (Data?, Int) {
         let sem = DispatchSemaphore(value: 0)
         var out: (Data?, Int) = (nil, 0)
-        URLSession.shared.dataTask(with: req) { data, resp, _ in
+        Speech.session.dataTask(with: req) { data, resp, _ in
             out = (data, (resp as? HTTPURLResponse)?.statusCode ?? 0); sem.signal()
         }.resume()
         sem.wait()

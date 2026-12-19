@@ -198,7 +198,7 @@ function prepare() {
     const had = st.doc
     st.doc = c.doc; st.section = c.index
     st.built = build(c.doc); st.sents = st.built.sents
-    st.made = new Map()
+    st.made = new Map(); st.jobs = new Map(); st.gen = (st.gen || 0) + 1    // v29: queued pre-makes of the old page drop
     st.idx = 0; st.loaded = false; st.stepped = false; st.clipOf = null
     if (had && audio.src) audio.removeAttribute('src')
   }
@@ -216,17 +216,53 @@ function firstOnPage() {
   return 0
 }
 
-function make(i) {
+// v29 (R6): made-ahead sentences wait their turn here, at most PRE_MAX asked at once; one asked for a page that is no
+// longer the one read (st.gen changed) is dropped before it starts. Before, every page opened left 6-10 Edge requests
+// running, the app allowed 6 at a time to the Voice Engine, and Play's own sentence waited behind them (8.9 s on p. 412,
+// nothing at all 16 s after Play on p. 299). The sentence Play needs never waits in this queue (urgent).
+const PRE_MAX = 6
+let preRunning = 0
+const preQueue = []
+function preRun(job) {
+  if (job.started) return
+  job.started = true; preRunning++
+  ask(job.req).then(job.resolve, e => job.resolve({ ok: false, error: String(e?.message || e) }))
+    .finally(() => { preRunning--; prePump() })
+}
+function prePump() {
+  while (preRunning < PRE_MAX && preQueue.length) {
+    const j = preQueue.shift()
+    if (j.started) continue
+    if (j.gen !== null && j.gen !== st.gen) { j.started = true; j.resolve({ ok: false, skipped: true, error: 'left behind' }); continue }
+    preRun(j)
+  }
+}
+function preAsk(req, urgent, keep = false) {
+  const job = { req, gen: keep ? null : st.gen, started: false }   // keep: the next page's, wanted after the turn
+  job.promise = new Promise(r => { job.resolve = r })
+  if (urgent) preRun(job); else { preQueue.push(job); prePump() }
+  return job
+}
+
+function make(i, urgent = false) {
   const key = prefs.engine + '|' + voiceOf(prefs.engine) + '|' + prefs.model + '|' + i
+  const old = st.jobs?.get(key)
+  if (urgent && old && !old.started) preRun(old)                   // v29: Play needs it now: out of the queue
+  if (st.made.has(key) && urgent) {                                 // a pre-make that was dropped is asked again
+    const was = st.made.get(key)
+    st.made.set(key, was.then(r => r?.skipped ? ask(old?.req) : r))
+  }
   if (!st.made.has(key)) {
     const text = st.sents[i].text
     const req = { type: 'sentence', text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, book: getBook() }   // v5: text already squeezed
     // LOCAL: one at a time, in reading order (the engine makes one clip at a time anyway). v10: EDGE and LIVE are network
     // calls that wait on the service (Edge: 2.5-7 s before its first byte), so they are asked side by side, not chained
     const local = req.engine === 'local'
+    const job = local ? null : preAsk(req, urgent)
+    if (job) { st.jobs = st.jobs || new Map(); st.jobs.set(key, job) }
     const p = (local ? st.chain.catch(() => {}) : Promise.resolve()).then(async () => {
       const t0 = performance.now()
-      const r = await ask(req)
+      const r = await (job ? job.promise : ask(req))
       // v3 leftover 3: LOCAL slower than the voice (made in more than 70 % of the clip's length): make 6 ahead, not 3
       if (r?.ok && !r.cached && req.engine === 'local') {
         const dur = (r.marks?.length ? r.marks[r.marks.length - 1].t : 0) + 0.6
@@ -242,9 +278,16 @@ function make(i) {
 
 let aheadLocal = 3
 function ahead(i) {
-  const n = prefs.engine === 'local' ? aheadLocal : prefs.engine === 'edge' ? 4 : 2
-  for (let k = 1; k <= n && i + k < st.sents.length; k++) make(i + k)
-  if (i + n >= st.sents.length - 1) warmNext()
+  // v29: EDGE ahead by length, not by count: about 25 s of speech (400 letters), at most 12 sentences. Edge now takes 6-9 s
+  // a clip; 4 short index entries (1.5 s each) were less than that and left 4-6 s silences
+  let k = 1
+  if (prefs.engine === 'edge') {
+    for (let chars = 0; k <= 12 && i + k < st.sents.length && chars < 400; k++) { make(i + k); chars += st.sents[i + k].text.length }
+  } else {
+    const n = prefs.engine === 'local' ? aheadLocal : 2
+    for (; k <= n && i + k < st.sents.length; k++) make(i + k)
+  }
+  if (i + k >= st.sents.length - 1) warmNext()
 }
 
 // v23 (R6): the next page's first sentences are made while this page is still read (a page turn was 0.2-0.9 s of silence:
@@ -263,7 +306,7 @@ async function warmNext() {
   try {
     const sents = build(await sections[k].createDocument()).sents
     for (const x of sents.slice(0, 3))
-      ask({ type: 'sentence', text: x.text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, book: getBook() })
+      preAsk({ type: 'sentence', text: x.text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, book: getBook() }, false, true)
     ev('next page pre-made', `${Math.min(3, sents.length)} sentences of p${k + 1}`)
   } catch (e) { ev('next page not pre-made', e.message || '') }
 }
@@ -282,7 +325,7 @@ async function playAt(i) {
   light('mantra-sent', range(s.s, s.e))
   await follow(range(s.s, Math.min(s.e, s.s + 1)))
   place(s)
-  const made = make(i)                          // this sentence first, then the ones after it
+  const made = make(i, true)                    // this sentence first (v29: never queued), then the ones after it
   ahead(i)
   // v5 (R6): an honest clock while the voice is made, never a frozen line
   const t0 = performance.now()
