@@ -233,7 +233,7 @@ startOutStrip()
 window.mantraDoor = {
   state() {
     const loc = view?.lastLocation
-    return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (loc?.index ?? -1) + 1,
+    return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? -1) + 1,
              pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, ...doorState() }
   },
   play() { if (!doorState().playing) readToggle(); return true },

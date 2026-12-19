@@ -36,7 +36,7 @@ enum Outs {
             var sa = addr(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput); var ss: UInt32 = 0
             guard AudioObjectGetPropertyDataSize(d, &sa, 0, nil, &ss) == noErr, ss > 0 else { continue }
             let uid = string(d, kAudioDevicePropertyDeviceUID), name = string(d, kAudioObjectPropertyName)
-            if uid.isEmpty || uid.hasPrefix("mantra.appmixer.") { continue }
+            if uid.isEmpty || uid.hasPrefix("mantra.appmixer.") || name.hasPrefix("CADefaultDeviceAggregate") { continue }   // the engine's own
             out.append(OutDev(id: d, uid: uid, name: name.isEmpty ? uid : name))
         }
         return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
@@ -131,6 +131,11 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
                 AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size))
             }
         }
+        // (Monitor.swift's wire) the last connection at the device's own rate: BlackHole runs at 48 kHz, the speakers may not
+        let outRate = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        let f = AVAudioFormat(standardFormatWithSampleRate: outRate > 0 ? outRate : 48000, channels: 2)
+        engine.disconnectNodeOutput(engine.mainMixerNode)
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: f)
         engine.prepare()
         try engine.start()
     }
