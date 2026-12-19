@@ -8,7 +8,9 @@
 <style>
   html,body{height:100%}
   body.mp{display:flex;flex-direction:column;overflow:hidden}
-  .mp-bar{flex:none;position:relative;justify-content:space-between;background:transparent}
+  /* v5: a real top bar, 64 px tall, the whole of it moves the window (app/DragBar.swift + dragbar.js); links in it stay links.
+     Left padding clears the three window buttons, a hairline marks where the bar ends. */
+  .mp-bar{flex:none;position:relative;justify-content:space-between;background:transparent;height:64px;padding:0 28px 0 92px;border-bottom:1px solid var(--ln);margin-bottom:12px;cursor:default;-webkit-user-select:none;user-select:none}
   #title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:300;color:var(--ink);font-size:15px;letter-spacing:-.005em}
   #title small{color:var(--mu);margin-left:12px}
   main{flex:1;min-height:0;display:flex;gap:18px;padding:0 28px 14px}
@@ -59,7 +61,7 @@
 </style>
 </head>
 <body class="mp">
-<header class="mp-bar">
+<header class="mp-bar" data-drag-bar>
   <div id="title" class="mp-brand">Ebook Reader</div>
   <nav class="mp-links">
     <span id="scanNav" hidden><span class="eng" data-view="page" title="the scanned page">PAGE</span><span class="eng" data-view="text" title="the recognised text">TEXT</span></span>
@@ -126,6 +128,7 @@
     <div class="line"><button class="mp-btn" id="closeSettings">Done</button></div>
   </div>
 </div>
+<script src="dragbar.js"></script>
 <script type="module" src="reader.js"></script>
 </body>
 </html>

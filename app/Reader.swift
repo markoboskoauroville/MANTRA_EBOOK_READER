@@ -10,6 +10,7 @@ import WebKit
 final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKURLSchemeHandler {
     private(set) var webView: WKWebView!
     var onTitle: ((String) -> Void)?
+    var onDragBar: (([String: Any]) -> Void)?
     var autoRead: String?                         // set by --read: start reading once the book is open (tests)
     private var ready = false
     private var queued: URL?
@@ -91,6 +92,7 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
             ready = true
             if let q = queued { queued = nil; open(q) }
         case "open": choose()
+        case "dragbar": onDragBar?(b)
         case "link":
             if let h = b["href"] as? String, let u = URL(string: h), ["http", "https", "mailto"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) }
         case "place":

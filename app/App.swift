@@ -4,12 +4,12 @@
 // Built only by the GitHub workflow (build.sh), never on the Mac.
 import AppKit
 
-let VERSION = 4
+let VERSION = 5
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var window: NSWindow!
+    var window: DragBarWindow!
     let reader = Reader()
     var pending: [URL] = []
 
@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
+        window = DragBarWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = APP_NAME
@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         reader.onTitle = { [weak self] t in self?.window.title = t }
+        reader.onDragBar = { [weak self] b in self?.window.takeBar(b) }   // v5: the top bar moves the window
         reader.start()
         // a book given on the command line (open --args, tests)
         let all = CommandLine.arguments.dropFirst()
