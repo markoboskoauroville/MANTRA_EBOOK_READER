@@ -10,14 +10,31 @@ function paint(st) {
   $('#outDbText').textContent = st.db <= -60 ? 'off' : `${st.db > 0 ? '+' : ''}${Math.round(st.db)} dB`
   $('#outMute').classList.toggle('on', !!st.mute)
   $('#outDev').title = 'Sound out: ' + st.device
+  $('#outName').textContent = st.device_uid ? st.device : 'Mac default'
+  chosen = st.device_uid || ''
 }
 
+// v12 (R10): AAM's flat menu in place of the system pop-up: "Mac default", a line, then every device; a checkmark on the one in use
+let chosen = '', list = []
 async function fill() {
   const r = await native.postMessage({ type: 'devices' })
-  const sel = $('#outDev')
-  sel.replaceChildren(new Option('Mac default', ''), ...r.devices.map(d => new Option(d.name, d.uid)))
-  sel.value = r.state.device_uid || ''
+  list = r.devices
   paint(r.state)
+}
+function row(name, uid) {
+  const d = document.createElement('div')
+  d.innerHTML = '<b></b><span></span>'
+  d.firstChild.textContent = uid === chosen ? '✓' : ''
+  d.lastChild.textContent = name
+  d.onclick = async e => { e.stopPropagation(); close(); paint((await native.postMessage({ type: 'device', name: uid })).state) }
+  return d
+}
+function close() { $('#outList').classList.remove('show'); $('#outDev').classList.remove('open') }
+async function open() {
+  await fill()                                                    // a device plugged in since: listed when the menu opens
+  const box = $('#outList')
+  box.replaceChildren(row('Mac default', ''), document.createElement('hr'), ...list.map(d => row(d.name, d.uid)))
+  box.classList.add('show'); $('#outDev').classList.add('open')
 }
 
 export async function startOutStrip() {
@@ -25,15 +42,18 @@ export async function startOutStrip() {
   if (!native || !box) { if (box) box.hidden = true; return }
   box.hidden = false
   await fill()
-  $('#outDev').onfocus = fill                                     // a device plugged in since: listed when the menu opens
-  $('#outDev').onchange = async e => paint((await native.postMessage({ type: 'device', name: e.target.value })).state)
+  $('#outDev').onclick = e => { e.stopPropagation(); $('#outList').classList.contains('show') ? close() : open() }
+  document.addEventListener('click', close)
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close() })
   $('#outDb').oninput = async e => paint((await native.postMessage({ type: 'strip', db: +e.target.value })).state)
   $('#outDb').ondblclick = async () => paint((await native.postMessage({ type: 'strip', db: 0 })).state)
   $('#outMute').onclick = async () => paint((await native.postMessage({ type: 'strip', mute: !$('#outMute').classList.contains('on') })).state)
   const bar = $('#outMeter i')
   window.addEventListener('mantra-level', e => {
     const db = 20 * Math.log10(Math.max(1e-6, e.detail))
-    bar.style.height = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%'
+    const pc = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%'
+    bar.style.height = pc
+    $('#outHair').style.width = pc                                  // AAM's hairline under the device name
   })
   window.mantraOutRefresh = fill                                   // the API door's /device repaints through this
 }
