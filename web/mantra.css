@@ -1,0 +1,101 @@
+/* Mantra Production design kit (COPPER). Copy this file into the project, link it, use the classes. Do not change the tokens.
+   Source of truth: MANTRA_PRODUCTION_DESIGN_GUIDE (private). Rules: DESIGN.md. Living example: examples/apps-timeline.html */
+:root{
+  --bg:#171411; --sf:#1e1a16; --rs:#28221c; --hi:#332b23; --ln:#3b3229;          /* page, surface, raised, highlight, line */
+  --ink:#f3ecdf; --mu:#a5998a; --fa:#7d7266;                                      /* text, muted, faint */
+  --ac:#e9853b; --ac2:#ffb56b; --ac3:#b65a1f;                                     /* copper, light copper, deep copper */
+  --ok:#8fd19e; --er:#ff6f5b; --on:#33D17A;                                       /* alive, error, a switch that is ON */
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  --r-card:18px; --r-in:10px; --r-chip:6px; --r-pill:999px;
+  --glow-rest:0 0 0 1px #e9853b0d,0 30px 80px -40px #e9853b55,0 18px 40px -28px #000;
+  --glow-hover:0 0 0 1px #e9853b33,0 34px 90px -34px #e9853b88,0 24px 60px -30px #000;
+  --glow-dot:0 0 0 4px var(--bg),0 0 0 6px #ffb56b44,0 0 22px #e9853b;
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body.mp{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+/* two soft copper lights in the corners */
+body.mp:before{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;background:
+  radial-gradient(900px 500px at 78% -10%,#e9853b14,transparent 60%),radial-gradient(700px 600px at -10% 60%,#ffb56b0a,transparent 60%)}
+/* the honeycomb: almost transparent, soft orange glow, fades to the edges */
+body.mp:after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.9;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='84' height='150'%3E%3Cpath d='M42 99L0 75L0 24L42 0L84 24L84 75L42 99L42 150' fill='none' stroke='%23e9853b' stroke-opacity='.085' stroke-width='1'/%3E%3Cpath d='M42 0L42 51L0 75L0 126L42 150L84 126L84 75L42 51' fill='none' stroke='%23ffb56b' stroke-opacity='.045' stroke-width='1'/%3E%3C/svg%3E");
+  filter:drop-shadow(0 0 7px #e9853b66);
+  -webkit-mask-image:radial-gradient(120% 90% at 50% 40%,#000 25%,transparent 85%);mask-image:radial-gradient(120% 90% at 50% 40%,#000 25%,transparent 85%)}
+a{color:inherit;text-decoration:none}
+
+/* type */
+.mp-eyebrow{font:600 12px var(--mono);letter-spacing:.34em;text-transform:uppercase;color:var(--ac)}
+.mp-h1{margin:18px 0 22px;font-weight:200;font-size:clamp(44px,7.4vw,118px);line-height:.98;letter-spacing:-.035em}
+.mp-h2{margin:0 0 10px;font-weight:200;font-size:clamp(32px,4vw,54px);letter-spacing:-.03em;line-height:1.05}
+.mp-h3{margin:0 0 4px;font-weight:500;font-size:21px;letter-spacing:-.01em}
+.mp-copper{background:linear-gradient(100deg,var(--ac2),var(--ac) 60%,var(--ac3));-webkit-background-clip:text;background-clip:text;color:transparent}
+.mp-lede{max-width:560px;color:var(--mu);font-size:18px}
+.mp-p{color:var(--mu);font-size:14.5px;margin:0}
+.mp-label{font:600 11px var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--mu)}
+.mp-ghost{font-weight:100;font-size:clamp(150px,24vw,330px);line-height:1;letter-spacing:-.06em;color:transparent;-webkit-text-stroke:1px #4a3d30}
+
+/* surfaces */
+.mp-card{position:relative;background:linear-gradient(180deg,var(--sf),#1a1613);border:1px solid var(--ln);border-radius:var(--r-card);padding:14px 14px 18px;
+  box-shadow:var(--glow-rest);transition:transform .5s var(--ease),border-color .3s,box-shadow .3s}
+.mp-card:hover{border-color:#7a5a3c;box-shadow:var(--glow-hover);transform:translateY(-4px)}
+.mp-plate{display:grid;place-items:center;aspect-ratio:16/10;border-radius:var(--r-in);border:1px solid #2f2820;background:
+  radial-gradient(120% 90% at 20% 0%,#e9853b2b,transparent 55%),radial-gradient(90% 90% at 100% 100%,#ffb56b14,transparent 60%),repeating-linear-gradient(135deg,#ffffff05 0 1px,transparent 1px 9px),var(--rs)}
+.mp-plate b{font-weight:200;font-size:54px;letter-spacing:.06em;color:var(--ac2)}
+.mp-bar{position:sticky;top:0;z-index:20;height:60px;display:flex;align-items:center;gap:18px;padding:0 28px;background:linear-gradient(#171411f2,#171411cc 70%,transparent);backdrop-filter:blur(10px)}
+.mp-brand{font-size:13px;letter-spacing:.32em;text-transform:uppercase;color:var(--ac2);font-weight:600}
+
+/* old-fashioned links: text that is a link. No box, no pill. Underlined when the mouse is over it; the page you are on stays underlined. */
+.mp-links{display:flex;align-items:center;gap:0;flex-wrap:nowrap;font-size:13px;letter-spacing:.32em;text-transform:uppercase;font-weight:600;white-space:nowrap}
+.mp-links .sep{color:var(--mu);margin:0 .7em;letter-spacing:0}
+.mp-link{color:var(--mu);letter-spacing:.18em;text-decoration:none;text-underline-offset:6px;text-decoration-thickness:1px;cursor:pointer;transition:color .15s}
+.mp-link:hover{color:var(--ac2);text-decoration:underline}
+.mp-link.here{color:var(--ac2);text-decoration:underline}
+.mp-links .home{color:var(--ac2);letter-spacing:.32em}
+.mp-filter{display:flex;gap:18px;font:600 12px var(--mono);letter-spacing:.16em;text-transform:uppercase}
+
+/* controls */
+.mp-btn{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 20px;border-radius:var(--r-pill);border:1px solid var(--ac);background:var(--ac);color:#1b140d;font:600 14px var(--sans);cursor:pointer;transition:.2s;box-shadow:0 10px 30px -14px #e9853b}
+.mp-btn:hover{background:var(--ac2);border-color:var(--ac2);box-shadow:0 14px 40px -12px #e9853b}
+.mp-btn.quiet{background:transparent;color:var(--ink);border-color:var(--ln);box-shadow:none}.mp-btn.quiet:hover{border-color:var(--ac);color:var(--ac2)}
+.mp-chip{font-size:12.5px;padding:6px 12px;border-radius:var(--r-pill);border:1px solid var(--ln);color:var(--mu);cursor:pointer;transition:.2s}
+.mp-chip:hover{color:var(--ink);border-color:#5a4c3d}.mp-chip.on{color:#1b140d;background:var(--ac2);border-color:var(--ac2);font-weight:600}
+.mp-tag{display:inline-flex;align-items:center;gap:6px;font:600 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;padding:5px 9px;border-radius:var(--r-chip);background:var(--rs);color:var(--mu);border:1px solid #2f2820}
+.mp-tag.live{color:var(--ok);border-color:#8fd19e33}.mp-tag.copper{color:var(--ac2);border-color:#e9853b44;background:#e9853b12}
+a.mp-tag:hover{color:#1b140d;background:var(--ac2);border-color:var(--ac2)}
+.mp-input{height:40px;padding:0 14px;border:1px solid var(--ln);border-radius:var(--r-pill);background:var(--sf);color:var(--ink);font:14px var(--sans);outline:0;transition:.2s}
+.mp-input::placeholder{color:var(--fa)}.mp-input:focus{border-color:var(--ac);box-shadow:0 0 0 3px #e9853b22}
+textarea.mp-input{height:auto;padding:12px 14px;border-radius:14px}
+.mp-switch{width:44px;height:24px;border-radius:999px;border:1px solid var(--ln);background:var(--rs);position:relative;cursor:pointer;transition:.2s}
+.mp-switch:after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.2s}
+.mp-switch.on{background:#33D17A33;border-color:var(--on)}.mp-switch.on:after{left:23px;background:var(--on)}
+
+/* the dots: a line of time, of steps, of sections */
+.mp-dots{list-style:none;margin:0;padding:0;position:relative;display:flex;flex-direction:column;gap:26px;width:15px}
+.mp-dots:before{content:"";position:absolute;left:50%;top:6px;bottom:6px;width:1px;background:linear-gradient(var(--ln),#e9853b66,var(--ln))}
+.mp-dots li{position:relative;width:15px;height:15px;border-radius:50%;border:2px solid #6b5a49;background:var(--bg);box-shadow:0 0 0 4px var(--bg);transition:.25s}
+.mp-dots li.past{border-color:var(--ac);background:var(--ac)}
+.mp-dots li.on{border-color:var(--ac2);background:var(--ac2);transform:scale(1.3);box-shadow:var(--glow-dot)}
+.mp-node{width:15px;height:15px;border-radius:50%;background:var(--ac);border:2px solid var(--ac);box-shadow:0 0 0 5px var(--bg),0 0 0 6px #e9853b44}
+.mp-line{width:1px;background:linear-gradient(transparent,var(--ac) 4%,#e9853b88 50%,var(--ac) 96%,transparent)}
+.mp-pulse{width:19px;height:19px;border-radius:50%;background:var(--ac2);position:relative}
+.mp-pulse:before,.mp-pulse:after{content:"";position:absolute;inset:-2px;border-radius:50%;border:1px solid var(--ac2);animation:mp-ring 2.6s infinite}
+.mp-pulse:after{animation-delay:1.3s}@keyframes mp-ring{from{transform:scale(1);opacity:.8}to{transform:scale(4.2);opacity:0}}
+.mp-stat{border-left:1px solid var(--ln);padding-left:16px}.mp-stat b{display:block;font-weight:200;font-size:44px;letter-spacing:-.02em;line-height:1.05}
+.mp-reveal{opacity:0;transform:translateY(34px);transition:opacity .7s,transform .5s var(--ease)}.mp-reveal.in{opacity:1;transform:none}
+/* the prompt: a terminal line under a card; press the > and the reconstructed prompt opens as a code box with Copy */
+.mp-prompt{margin:14px 6px 0;border-top:1px solid #2f2820;padding-top:12px}
+.mp-prompt summary{list-style:none;display:inline-flex;align-items:center;gap:10px;cursor:pointer;font:600 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mu);user-select:none;transition:color .2s}
+.mp-prompt summary::-webkit-details-marker{display:none}
+.mp-prompt summary:hover{color:var(--ac2)}
+.mp-prompt .car{display:inline-block;color:var(--ac);font:700 15px var(--mono);transition:transform .25s var(--ease,ease)}
+.mp-prompt[open] .car{transform:rotate(90deg)}
+.mp-prompt .cur{width:9px;height:16px;border-radius:1px;background:none;border:1px solid var(--ac);box-shadow:0 0 8px #e9853b33;animation:mp-blink 2.4s ease-in-out infinite}
+.mp-prompt[open] .cur{display:none}@keyframes mp-blink{0%,100%{opacity:.5}45%,60%{opacity:.05}}
+.mp-prompt .box{margin-top:12px;border:1px solid var(--ln);border-radius:12px;background:#120f0d;overflow:hidden;box-shadow:inset 0 0 40px -20px #e9853b33}
+.mp-prompt .hd{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 8px 14px;border-bottom:1px solid #2a231c;font:600 10.5px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--fa,#7d7266)}
+.mp-prompt .copy{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;background:none;color:var(--mu);font:600 11px var(--mono);letter-spacing:.08em;padding:5px 9px;border-radius:6px;cursor:pointer;transition:.2s}
+.mp-prompt .copy:hover{color:var(--ink);background:var(--rs);border-color:var(--ln)}.mp-prompt .copy.ok{color:var(--ok)}
+.mp-prompt pre{margin:0;padding:14px 16px 16px;max-height:340px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:13px/1.6 var(--mono);color:#e6dccb}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.mp-reveal{opacity:1;transform:none}}
