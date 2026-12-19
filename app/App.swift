@@ -3,7 +3,7 @@
 // Built only by the GitHub workflow (build.sh), never on the Mac.
 import AppKit
 
-let VERSION = 1
+let VERSION = 2
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           backing: .buffered, defer: false)
         window.title = APP_NAME
         window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden          // the page shows the title and author itself
         window.backgroundColor = NSColor(red: 0x17/255, green: 0x14/255, blue: 0x11/255, alpha: 1)
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = NSSize(width: 640, height: 480)
