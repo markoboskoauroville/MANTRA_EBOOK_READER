@@ -20,7 +20,14 @@ const bottomBand = (p, l) => l.y + l.h / 2 > p.h * 0.86          // v7: Trail Gu
 // the text at the top and the bottom of a page (to compare with its neighbours)
 function edges(p) {
   const out = new Set()
-  for (const l of p?.lines ?? []) if (topBand(p, l) || bottomBand(p, l)) { const n = norm(l.t); if (n.length >= 4) out.add(n) }
+  const ls = p?.lines ?? []
+  if (!ls.length) return out
+  const mh = median(ls.map(l => l.h)) || 20
+  const top = Math.min(...ls.map(l => l.y)), bottom = Math.max(...ls.map(l => l.y + l.h))
+  // v7b: only the neighbour's outermost lines count (its figure label "Hamate" made p. 130's title vanish)
+  for (const l of ls) if ((topBand(p, l) && l.y - top < mh * 1.5) || (bottomBand(p, l) && bottom - (l.y + l.h) < mh * 1.5)) {
+    const n = norm(l.t); if (n.length >= 4) out.add(n)
+  }
   return out
 }
 
@@ -28,9 +35,18 @@ export function dropEdges(page, neighbours = []) {
   const seen = new Set()
   for (const n of neighbours) for (const e of edges(n)) seen.add(e)
   const kept = [], dropped = []
+  // v7b: only the outermost lines can be a running header or footer (the list "Anterior / Middle / Posterior" under a title
+  // near the top was dropped because the next pages had the same words as figure labels)
+  const ls = page.lines, mh = median(ls.map(l => l.h)) || 20
+  const top = Math.min(...ls.map(l => l.y)), bottom = Math.max(...ls.map(l => l.y + l.h))
+  const outer = l => l.y - top < mh * 1.5 || bottom - (l.y + l.h) < mh * 1.5
   for (const l of page.lines) {
-    const edge = topBand(page, l) || bottomBand(page, l)
-    if (edge && (PAGE_NO.test(l.t) || seen.has(norm(l.t)))) dropped.push(l); else kept.push(l)
+    // a big title repeated on the facing page ("Bony Landmark Trails") is a title, not a running header
+    const folio = bottomBand(page, l) && outer(l) && /^\d{1,4}\s+\S|\S\s+\d{1,4}$/.test(l.t.trim()) && l.t.trim().split(/\s+/).length <= 7
+    const edge = (topBand(page, l) || bottomBand(page, l)) && (PAGE_NO.test(l.t) || folio || (outer(l) && l.h < mh * 1.4))
+    // a short phrase with the page number at one end ("398 Trail Guide to the Body", "Shoulder & Arm 67") is a footer even
+    // when the neighbours cannot confirm it (index pages, whose last lines are long columns)
+    if (edge && (PAGE_NO.test(l.t) || seen.has(norm(l.t)) || folio)) dropped.push(l); else kept.push(l)
   }
   return { kept, dropped }
 }
@@ -115,7 +131,12 @@ function pieces(lines, mh) {
   return out
 }
 
+// how wide a letter of a line is: a title's letters are wider than the body's, and unlike the OCR box height (drawn 40 px
+// tall on an ordinary line on pp. 106 and 213) this does not wobble
+const cw = l => l.w / Math.max(1, l.t.replace(/\s+/g, ' ').length)
+
 function blocks(ps, mh) {
+  const body = median(ps.filter(l => l.t.length >= 20).map(cw)) || median(ps.map(cw)) || 10
   const sorted = [...ps].sort((a, b) => a.y - b.y || a.x - b.x)
   const bs = []
   for (const p of sorted) {
@@ -123,11 +144,13 @@ function blocks(ps, mh) {
     for (const b of bs) {
       const last = b.lines[b.lines.length - 1]
       const gap = p.y - (last.y + last.h)
-      if (gap > mh * 0.95 || gap < -mh * 0.6) continue
+      // overlapping boxes still follow on when the piece's middle is below the last line's middle (OCR boxes overlap)
+      if (gap > mh * 0.95 || (gap < -mh * 0.6 && p.y + p.h / 2 <= last.y + last.h / 2 + mh * 0.3)) continue
       const ov = Math.min(p.x + p.w, last.x + last.w) - Math.max(p.x, last.x)
       if (ov < Math.min(p.w, last.w) * 0.3 && Math.abs(p.x - last.x) > mh * 1.5) continue
-      const big = h => h > mh * 1.35
-      if (big(p.h) !== big(last.h) && Math.max(p.h, last.h) / Math.min(p.h, last.h) > 1.3) continue   // a title never joins the text under it
+      // a title never joins the text under it; a title is short (an OCR box drawn too tall on a long line is not one)
+      const big = l => cw(l) > body * 1.3 && l.h > mh * 1.15 && l.words.length <= 8 && !/[.,;]$/.test(l.t.trim())
+      if (big(p) !== big(last)) continue
       if (!best || gap < best.gap) best = { b, gap }
     }
     if (best) best.b.lines.push(p); else bs.push({ lines: [p] })
@@ -135,23 +158,77 @@ function blocks(ps, mh) {
   for (const b of bs) {
     b.x = Math.min(...b.lines.map(l => l.x)); b.y = Math.min(...b.lines.map(l => l.y))
     b.x1 = Math.max(...b.lines.map(l => l.x + l.w)); b.y1 = Math.max(...b.lines.map(l => l.y + l.h))
-    const words = b.lines.reduce((n, l) => n + l.words.length, 0)
+    b.words = b.lines.reduce((n, l) => n + l.words.length, 0)
+  }
+  // v7b: a heading is big AND has something starting right under it at its left edge, unless it is very big (a chapter title);
+  // a slanted bold label in a drawing ("Pronator teres") has a tall box too, but nothing aligned under it
+  const pageTop = Math.min(...bs.map(b => b.y))
+  for (const b of bs) {
+    const h = median(b.lines.map(l => l.h)), c = median(b.lines.map(cw))
+    b.heading = b.lines.length <= 2 && c > body * 1.25 && h > mh * 1.15 && b.words <= 10
+      && (c > body * 2.2 || b.y - pageTop < mh || bs.some(t => t !== b && t.y - b.y1 > -mh * 0.5 && t.y - b.y1 < mh * 2 && Math.abs(t.x - b.x) < mh * 2))
+  }
+  for (const b of bs) {
+    const words = b.words
     const text = b.lines.map(l => l.t).join(' ')
     b.caption = CAPTION.test(b.lines[0].t) && /\d\.\d/.test(b.lines[0].t.slice(0, 12))
-    const heading = b.lines.length <= 2 && median(b.lines.map(l => l.h)) > mh * 1.25
-    b.heading = heading
-    b.text = !b.caption && !heading && (b.lines.length >= 2 && words >= 9)
-    b.label = !b.caption && !heading && ((words <= 8 && b.lines.length <= 3 && !/[.!?:;]["”’)]?$/.test(text.trim()))
-      || (words <= 3 && b.lines.length === 1))
+    const heading = b.heading
+    const ends = /[.!?:;]["”’)]?$/.test(text.trim())
+    b.letters = /\p{L}{2}/u.test(text)
+    // three or more rows, left edges together, each starting with a capital: a list ("Extension / Triceps brachii / Anconeus")
+    const rows = b.lines.length >= 3 && b.lines.every(l => /^[\p{Lu}\d•(]/u.test(l.t.trim()) && Math.abs(l.x - b.lines[0].x) < mh * 0.5)
+    b.text = !b.caption && !heading && ((b.lines.length >= 2 && (words >= 12 || ends)) || rows)
+    b.label = !b.letters || (!b.caption && !heading && !rows && ((words <= 12 && !ends && words / b.lines.length < 5)
+      || (words <= 10 && b.lines.length <= 3 && !ends)
+      || (words <= 3 && b.lines.length === 1)))
   }
   // a short block right above or under real text in the same column is part of it (a list row, a subtitle), not a label;
   // a label floats alone beside a picture
   for (const b of bs) {
-    if (!b.label) continue
+    if (!b.label || !b.letters) continue
     const w = b.x1 - b.x
     b.label = !bs.some(t => (t.text || t.heading) && t !== b
       && Math.min(b.x1, t.x1) - Math.max(b.x, t.x) >= w * 0.5
-      && Math.max(t.y - b.y1, b.y - t.y1) < mh * 2.5)
+      && Math.max(t.y - b.y1, b.y - t.y1) < mh * 1.5)
+  }
+  // v7b: a list is text: three or more short lines stacked with the same left edge and tight spacing (a contents list, the
+  // "Anterior / Middle / Posterior" under a title); and a short block right under a heading, aligned with it
+  const cand = bs.filter(b => b.letters && !b.text && !b.caption).sort((a, b) => a.y - b.y)
+  const used = new Set()
+  for (const b of cand) {
+    if (used.has(b)) continue
+    const chain = [b]
+    for (const c of cand) {
+      const last = chain[chain.length - 1]
+      if (c === last || used.has(c) || c.y <= last.y) continue
+      if (Math.abs(c.x - b.x) < mh && c.y - last.y1 >= -mh * 0.3 && c.y - last.y1 < mh * 1.6) chain.push(c)
+    }
+    // a contents list: every row has its page number to the right on the same line
+    const numbered = chain.every(c => c.lines.some(r => bs.some(n => !n.letters && n.lines.some(l => /\d/.test(l.t) && l.x > r.x + r.w
+      && Math.abs(l.y + l.h / 2 - (r.y + r.h / 2)) < mh * 0.6))))
+    // or the list starts right under a heading or text, aligned with it
+    const under = bs.some(t => (t.heading || t.text) && b.y - t.y1 > -mh * 0.5 && b.y - t.y1 < mh * 2 && Math.abs(b.x - t.x) < mh * 2.5)
+    if (chain.length >= 3 && (numbered || under)) chain.forEach(c => { c.label = false; c.list = true; used.add(c) })
+  }
+  // v7b: a short block on the left edge of a text column, close under (or over) the column's blocks, is in that column:
+  // the Action / Origin / Insertion / Nerve rows of every muscle page ("O Posterior iliac crest")
+  const inCol = new Set(bs.filter(b => b.text || b.list || (!b.label && !b.caption && b.letters && b.lines.length >= 2)))
+  for (let again = true; again;) {
+    again = false
+    for (const b of bs) {
+      if (!b.label || !b.letters || b.caption) continue
+      if ([...inCol].some(t => Math.abs(b.x - t.x) < mh * 2 && Math.max(b.y - t.y1, t.y - b.y1) < mh * 2.2)) {
+        b.label = false; b.list = true; inCol.add(b); again = true
+      }
+    }
+  }
+  for (let again = true; again;) {
+    again = false
+    for (const b of bs) {
+      if (!b.label || !b.letters) continue
+      if (bs.some(t => !t.label && (t.heading || t.list) && t !== b && b.y - t.y1 > -mh * 0.5 && b.y - t.y1 < mh * 1.5
+        && Math.abs(b.x - t.x) < mh * 1.5)) { b.label = false; b.list = true; again = true }
+    }
   }
   return bs
 }
@@ -195,7 +272,8 @@ function xycut(bs, mh, depth = 0) {
 // the lines of a page in reading order; each line knows when it ends a block (end) and whether it begins a caption
 export function readingOrder(page, kept) {
   const mh = median(kept.map(l => l.h)) || 20
-  const bs = blocks(pieces(kept, mh), mh)
+  // a loose letter or two ("b", "a)") beside a list is its marker, never a line of its own (it broke the list on p. 59)
+  const bs = blocks(pieces(kept, mh).filter(p => !/^[\p{L}][.)]?$/u.test(p.t.trim())), mh)
   // the page in wide bands first; in each band the text, and its captions after it (body text flows first)
   const read = []
   for (const band of bands(bs.filter(b => !b.label), mh)) {
