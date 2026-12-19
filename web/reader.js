@@ -296,7 +296,9 @@ function setBare(on) {
 function setFull(on) { if (on !== full) post({ type: 'fullscreen', on: !!on }) }
 window.mantraFull = on => {                                     // the app: the window entered / left full screen
   full = !!on
-  $('#fullLink').textContent = full ? 'Exit full screen' : 'Full screen'
+  // v28: the four-corner sign; corners turned inward while full screen (leave)
+  $('#fullLink path').setAttribute('d', full ? 'M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4' : 'M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4')
+  $('#fullLink').title = full ? 'Leave full screen' : 'Full screen (a double click on the page: the page alone; Esc brings the bar back)'
   if (!full) document.body.classList.remove('bare')
 }
 $('#fullLink').onclick = () => setFull(!full)

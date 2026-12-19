@@ -4,7 +4,7 @@
 // Built only by the GitHub workflow (build.sh), never on the Mac.
 import AppKit
 
-let VERSION = 27
+let VERSION = 28
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
