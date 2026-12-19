@@ -1,0 +1,133 @@
+// Door.swift (v9, R9): the reader's API door. Marko, 19.12.2026: "add API door to the reader."
+// JSON over HTTP on 127.0.0.1, port claimed as "ebook-reader" in ~/.config/mantra-ports.json (usually 8974; written also to
+// ~/.mantra/ebookreader_api.json). The same calls as the keys and the top bar; the server is copied from Teleprompter's
+// app/Api.swift (NWListener), the port from its Ports.swift.
+//   GET  /state                 book, page, pages, playing, engine, voice, speed, sentence, device, db, mute, version
+//   GET  /devices               the output devices (name, uid, default)
+//   POST /open {path}           a book (any kind the reader opens)
+//   POST /play, /pause, /next, /prev (a page), /goto {page} (1-based)
+//   POST /engine {engine: live|local|edge}, /voice {voice}
+//   POST /device {name}         output device by name or uid; "" or "default" = the Mac's default
+//   POST /strip {db?, mute?}    the output strip's volume (dB, -60 = off) and mute
+import Foundation
+import Network
+import WebKit
+
+final class Door {
+    static let shared = Door()
+    private(set) var port: UInt16 = 8974
+    private var listener: NWListener?
+    private let q = DispatchQueue(label: "door")
+    weak var reader: Reader?
+
+    func start() {
+        port = Ports.claim("ebook-reader", 8974, health: "/state")
+        guard listener == nil, let p = NWEndpoint.Port(rawValue: port) else { return }
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: p)
+        guard let l = try? NWListener(using: params) else { return }
+        l.newConnectionHandler = { [weak self] c in self?.handle(c) }
+        l.start(queue: q); listener = l
+        let dir = URL(fileURLWithPath: NSHomeDirectory() + "/.mantra")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let info: [String: Any] = ["port": Int(port), "pid": Int(getpid()), "url": "http://127.0.0.1:\(port)"]
+        if let d = try? JSONSerialization.data(withJSONObject: info) { try? d.write(to: dir.appendingPathComponent("ebookreader_api.json")) }
+    }
+
+    private func handle(_ c: NWConnection) { c.start(queue: q); read(c, Data()) }
+
+    private func read(_ c: NWConnection, _ acc: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, err in
+            guard let self else { c.cancel(); return }
+            var buf = acc; if let d = data { buf.append(d) }
+            if let r = buf.range(of: Data("\r\n\r\n".utf8)) {
+                let head = String(decoding: buf[..<r.lowerBound], as: UTF8.self)
+                let len = head.components(separatedBy: "\r\n").first(where: { $0.lowercased().hasPrefix("content-length:") })
+                    .flatMap { Int($0.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) } ?? 0
+                if buf.count - r.upperBound >= len || done || err != nil { self.answer(c, head, Data(buf[r.upperBound...])); return }
+            } else if done || err != nil || buf.count > 1_000_000 { c.cancel(); return }
+            self.read(c, buf)
+        }
+    }
+
+    private func answer(_ c: NWConnection, _ head: String, _ body: Data) {
+        let first = head.components(separatedBy: "\r\n").first ?? ""
+        let parts = first.split(separator: " ")
+        let method = parts.first.map(String.init) ?? "GET"
+        let target = parts.dropFirst().first.map(String.init) ?? "/"
+        let comps = URLComponents(string: "http://x" + target)
+        let path = comps?.path ?? "/"
+        var args = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        for item in comps?.queryItems ?? [] { args[item.name] = item.value }
+        DispatchQueue.main.async {
+            self.call(method, path, args) { out in
+                let json = (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])) ?? Data("{}".utf8)
+                let h = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(json.count)\r\nConnection: close\r\n\r\n"
+                c.send(content: Data(h.utf8) + json, completion: .contentProcessed { _ in c.cancel() })
+            }
+        }
+    }
+
+    /// one of the page's window.mantraDoor calls, its answer as JSON
+    private func page(_ js: String, _ done: @escaping (Any?) -> Void) {
+        guard let w = reader?.webView else { return done(nil) }
+        w.callAsyncJavaScript("return JSON.stringify(\(js))", arguments: [:], in: nil, in: .page) { r in
+            if case .success(let v) = r, let s = v as? String, let d = s.data(using: .utf8) { done(try? JSONSerialization.jsonObject(with: d, options: .fragmentsAllowed)) }
+            else { done(nil) }
+        }
+    }
+
+    private func call(_ method: String, _ path: String, _ a: [String: Any], _ done: @escaping ([String: Any]) -> Void) {
+        let au = NativeAudio.shared
+        func withState(_ extra: [String: Any] = [:]) {
+            page("window.mantraDoor ? window.mantraDoor.state() : null") { s in
+                var out = (s as? [String: Any]) ?? ["open": false]
+                for (k, v) in au.state where k != "t" { out[k] = v }
+                out["version"] = VERSION; out["ok"] = extra["ok"] ?? true
+                for (k, v) in extra { out[k] = v }
+                done(out)
+            }
+        }
+        func pageCall(_ js: String) { page(js) { r in withState(["ok": (r as? Bool) ?? false]) } }
+        switch (method, path) {
+        case ("GET", "/state"), ("GET", "/status"), ("GET", "/health"): withState()
+        case ("GET", "/devices"): done(["ok": true, "devices": au.devices(), "device": au.deviceName])
+        case ("POST", "/open"):
+            guard let p = a["path"] as? String, FileManager.default.fileExists(atPath: (p as NSString).expandingTildeInPath)
+            else { return done(["ok": false, "message": "path to a book that exists is required"]) }
+            reader?.open(URL(fileURLWithPath: (p as NSString).expandingTildeInPath))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { withState() }
+        case ("POST", "/play"): pageCall("window.mantraDoor.play()")
+        case ("POST", "/pause"): pageCall("window.mantraDoor.pause()")
+        case ("POST", "/next"): pageCall("window.mantraDoor.next()")
+        case ("POST", "/prev"): pageCall("window.mantraDoor.prev()")
+        case ("POST", "/goto"):
+            let n = (a["page"] as? NSNumber)?.intValue ?? Int((a["page"] as? String) ?? "") ?? 0
+            guard n > 0 else { return done(["ok": false, "message": "page (1-based) is required"]) }
+            pageCall("window.mantraDoor.goto(\(n))")
+        case ("POST", "/engine"):
+            let e = ((a["engine"] as? String) ?? "").lowercased()
+            guard ["live", "local", "edge"].contains(e) else { return done(["ok": false, "message": "engine: live, local or edge"]) }
+            pageCall("window.mantraDoor.engine(\(Door.js(e)))")
+        case ("POST", "/voice"):
+            guard let v = a["voice"] as? String, !v.isEmpty else { return done(["ok": false, "message": "voice is required"]) }
+            pageCall("window.mantraDoor.voice(\(Door.js(v)))")
+        case ("POST", "/device"):
+            let n = (a["name"] as? String) ?? (a["device"] as? String) ?? ""
+            guard au.setDevice(n) else { return done(["ok": false, "message": "no such output; GET /devices lists them", "devices": au.devices()]) }
+            reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
+            withState()
+        case ("POST", "/strip"):
+            au.setStrip(db: (a["db"] as? NSNumber)?.floatValue, mute: a["mute"] as? Bool)
+            reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
+            withState()
+        default:
+            done(["ok": false, "message": "GET /state /devices; POST /open {path} /play /pause /next /prev /goto {page} /engine {live|local|edge} /voice {voice} /device {name} /strip {db, mute}"])
+        }
+    }
+
+    private static func js(_ s: String) -> String {
+        let d = try? JSONSerialization.data(withJSONObject: [s]); let a = d.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        return String(a.dropFirst().dropLast())
+    }
+}

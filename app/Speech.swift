@@ -24,9 +24,10 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     private var keysLoadedFrom = ""
     private let q = DispatchQueue(label: "speech.keys")
 
-    var cacheRoot: URL {
+    var cacheRoot: URL { URL(fileURLWithPath: Speech.cacheRootPath) }
+    static var cacheRootPath: String {
         let id = Bundle.main.bundleIdentifier ?? "community.auroville.ebookreader"
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/\(id)/speech")
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/\(id)/speech").path
     }
 
     // MARK: keys
@@ -125,9 +126,10 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         let dir = cacheRoot.appendingPathComponent(String(hash(book).prefix(16)))
         let base = dir.appendingPathComponent(String(hash(who + "\n" + text).prefix(24)))
         let mp3 = base.appendingPathExtension("mp3"), js = base.appendingPathExtension("json")
-        if let a = try? Data(contentsOf: mp3), let m = try? Data(contentsOf: js),
+        // v9 (R9, R6 point 4): the clip is handed over as its FILE (played natively on the chosen device), never as base64
+        if FileManager.default.fileExists(atPath: mp3.path), let m = try? Data(contentsOf: js),
            let marks = try? JSONSerialization.jsonObject(with: m) {
-            return ["ok": true, "audio": a.base64EncodedString(), "marks": marks, "cached": true]
+            return ["ok": true, "file": mp3.path, "marks": marks, "cached": true]
         }
         let made = engine == "live" ? speechify(text) : local(text, voice: voice, model: model)
         guard let r = made.0 else { return ["ok": false, "error": made.1 ?? "no audio", "allSpent": made.1 == Speech.allSpent] }
@@ -135,7 +137,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? audio.write(to: mp3, options: .atomic)
         if let m = try? JSONSerialization.data(withJSONObject: marks) { try? m.write(to: js, options: .atomic) }
-        return ["ok": true, "audio": audio.base64EncodedString(), "marks": marks, "cached": false]
+        return ["ok": true, "file": mp3.path, "marks": marks, "cached": false]
     }
 
     static let allSpent = "Every Speechify key is at its limit."

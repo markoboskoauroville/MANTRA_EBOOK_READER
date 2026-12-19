@@ -1,0 +1,217 @@
+// Audio.swift (v9, R9): the reader's own sound out. Marko, 19.12.2026: "to ebook reader add output device. Up there, upper
+// right corner, output audio device. And then we can switch it from reader and add API door to the reader."
+// Why native: the page's <audio> plays inside macOS's WebKit GPU helper (started by launchd, shared by every web-view app),
+// which no per-app mixer can route and which offers no device choice. So each sentence (the mp3 the cache already holds) is
+// played here: AVAudioEngine, player -> time/pitch (speed without chipmunk) -> mixer (the strip's volume and mute) -> the
+// chosen output device. The page keeps its highlight on THIS clock: 30 times a second the player's own time (in the clip's
+// seconds) and the level go to window.__mantraAudio.
+// The strip is the AAM standard (MANTRA_MANIFEST memory aam-mixer-standard): device + dB volume + mute + meter, remembered,
+// -12 dB when new, never the Mac's volume. The device list is copied from Application Audio Mixer (APP_AUDIO_MIXER_PRIVATE
+// app/Outputs.swift), the device switch from Plugin Cloning Desk's Monitor.swift; copied, not linked.
+import AppKit
+import AVFoundation
+import CoreAudio
+import WebKit
+
+struct OutDev: Hashable { let id: AudioDeviceID; let uid: String; let name: String }
+
+enum Outs {
+    private static func addr(_ sel: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: sel, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+    private static func string(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector) -> String {
+        var a = addr(sel); var v: Unmanaged<CFString>?; var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(obj, &a, 0, nil, &size, &v) == noErr, let s = v else { return "" }
+        return s.takeRetainedValue() as String
+    }
+    /// every device that can play, as System Settings lists them
+    static func all() -> [OutDev] {
+        var a = addr(kAudioHardwarePropertyDevices); var size: UInt32 = 0
+        let sysObj = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(sysObj, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(sysObj, &a, 0, nil, &size, &ids) == noErr else { return [] }
+        var out: [OutDev] = []
+        for d in ids {
+            var sa = addr(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput); var ss: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(d, &sa, 0, nil, &ss) == noErr, ss > 0 else { continue }
+            let uid = string(d, kAudioDevicePropertyDeviceUID), name = string(d, kAudioObjectPropertyName)
+            if uid.isEmpty || uid.hasPrefix("mantra.appmixer.") { continue }
+            out.append(OutDev(id: d, uid: uid, name: name.isEmpty ? uid : name))
+        }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+    static func find(_ q: String, in list: [OutDev]) -> OutDev? {
+        let l = q.lowercased()
+        return list.first { $0.uid == q } ?? list.first { $0.name.lowercased() == l } ?? list.first { $0.name.lowercased().contains(l) }
+    }
+    static func defaultUID() -> String {
+        var a = addr(kAudioHardwarePropertyDefaultOutputDevice); var id = AudioDeviceID(0); var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &id) == noErr else { return "" }
+        return string(id, kAudioDevicePropertyDeviceUID)
+    }
+}
+
+final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
+    static let shared = NativeAudio()
+    weak var webView: WKWebView?
+    private let d = UserDefaults.standard
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private let pitch = AVAudioUnitTimePitch()
+    private let strip = AVAudioMixerNode()
+    private var file: AVAudioFile?
+    private var token = 0
+    private var startedAt: AVAudioFramePosition = 0
+    private var level: Float = 0
+    private var timer: Timer?
+    private(set) var playing = false
+    private(set) var path = ""
+
+    /// the chosen device ("" = the Mac's default), the strip's dB (-60 = off) and mute; remembered; -12 dB when new
+    var deviceUID: String { d.string(forKey: "audioOut") ?? "" }
+    var db: Float { d.object(forKey: "audioDb") == nil ? -12 : d.float(forKey: "audioDb") }
+    var muted: Bool { d.bool(forKey: "audioMute") }
+
+    override init() {
+        super.init()
+        engine.attach(player); engine.attach(pitch); engine.attach(strip)
+        engine.connect(player, to: pitch, format: nil)
+        engine.connect(pitch, to: strip, format: nil)
+        engine.connect(strip, to: engine.mainMixerNode, format: nil)
+        pitch.rate = 1
+        applyStrip()
+        strip.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buf, _ in
+            guard let self, let ch = buf.floatChannelData else { return }
+            let n = Int(buf.frameLength); var peak: Float = 0
+            for c in 0..<Int(buf.format.channelCount) { for i in 0..<n { peak = max(peak, abs(ch[c][i])) } }
+            self.level = peak
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(configChanged), name: .AVAudioEngineConfigurationChange, object: engine)
+    }
+
+    // MARK: the strip
+    func devices() -> [[String: Any]] {
+        let def = Outs.defaultUID()
+        return Outs.all().map { ["name": $0.name, "uid": $0.uid, "default": $0.uid == def] }
+    }
+    var deviceName: String {
+        let all = Outs.all()
+        if deviceUID.isEmpty { return "Mac default (" + (all.first { $0.uid == Outs.defaultUID() }?.name ?? "?") + ")" }
+        return all.first { $0.uid == deviceUID }?.name ?? "not connected"
+    }
+    /// "" or "default" = the Mac's default; else a name or uid. False when no such device.
+    @discardableResult func setDevice(_ q: String) -> Bool {
+        if q.isEmpty || q.lowercased() == "default" { d.removeObject(forKey: "audioOut") }
+        else { guard let dev = Outs.find(q, in: Outs.all()) else { return false }; d.set(dev.uid, forKey: "audioOut") }
+        let was = playing
+        let t = currentTime
+        stopEngine()
+        if was, let f = file { schedule(f, from: t); try? startEngine(); player.play(); playing = true }
+        return true
+    }
+    func setStrip(db v: Float?, mute m: Bool?) {
+        if let v { d.set(max(-60, min(6, v)), forKey: "audioDb") }
+        if let m { d.set(m, forKey: "audioMute") }
+        applyStrip()
+    }
+    private func applyStrip() {
+        strip.outputVolume = muted || db <= -60 ? 0 : powf(10, db / 20)
+    }
+    var state: [String: Any] {
+        ["device": deviceName, "device_uid": deviceUID, "db": Double(db), "mute": muted, "playing": playing, "t": currentTime]
+    }
+
+    // MARK: the engine on the chosen device
+    private func startEngine() throws {
+        if engine.isRunning { return }
+        if let au = engine.outputNode.audioUnit {
+            let want = deviceUID.isEmpty ? Outs.defaultUID() : deviceUID
+            if var id = Outs.all().first(where: { $0.uid == want })?.id {
+                AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+            }
+        }
+        engine.prepare()
+        try engine.start()
+    }
+    private func stopEngine() { player.stop(); engine.stop() }
+    @objc private func configChanged() { if playing { _ = setDevice(deviceUID) } }
+
+    // MARK: playing one clip
+    var currentTime: Double {
+        guard let f = file, let nt = player.lastRenderTime, let pt = player.playerTime(forNodeTime: nt) else { return 0 }
+        return max(0, Double(startedAt + pt.sampleTime) / f.processingFormat.sampleRate)
+    }
+    private func schedule(_ f: AVAudioFile, from t: Double) {
+        let sr = f.processingFormat.sampleRate
+        let start = AVAudioFramePosition(max(0, t) * sr)
+        startedAt = start
+        let frames = AVAudioFrameCount(max(0, f.length - start))
+        token += 1
+        let my = token
+        guard frames > 0 else { return }
+        player.scheduleSegment(f, startingFrame: start, frameCount: frames, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, my == self.token, self.playing else { return }
+                self.playing = false
+                self.push(ended: true)
+            }
+        }
+    }
+    func play(path p: String, rate: Float) -> String? {
+        guard let f = try? AVAudioFile(forReading: URL(fileURLWithPath: p)) else { return "the clip could not be opened" }
+        stopEngine()
+        // the player's connection takes the clip's own format, so its clock counts the clip's samples
+        engine.disconnectNodeOutput(player)
+        engine.connect(player, to: pitch, format: f.processingFormat)
+        file = f; path = p
+        pitch.rate = max(0.5, min(2, rate))
+        schedule(f, from: 0)
+        do { try startEngine() } catch { return "the output device would not start: \(error.localizedDescription)" }
+        player.play(); playing = true
+        startClock()
+        return nil
+    }
+    func pause() { guard playing else { return }; player.pause(); playing = false; push(ended: false) }
+    func resume() { guard !playing, file != nil else { return }; try? startEngine(); player.play(); playing = true; startClock() }
+    func stop() { token += 1; playing = false; stopEngine(); file = nil; path = "" }
+    func setRate(_ r: Float) { pitch.rate = max(0.5, min(2, r)) }
+
+    private func startClock() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            self.push(ended: false)
+            if !self.playing { t.invalidate() }
+        }
+    }
+    private func push(ended: Bool) {
+        let js = "window.__mantraAudio && window.__mantraAudio.tick(\(currentTime), \(level), \(playing), \(ended))"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+        level *= 0.85
+    }
+
+    // MARK: the page asks (webkit.messageHandlers.audio)
+    func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let b = m.body as? [String: Any], let type = b["type"] as? String else { return replyHandler(nil, "bad message") }
+        switch type {
+        case "play":
+            // only clips of the reader's own speech cache
+            guard let p = b["file"] as? String, p.hasPrefix(Speech.cacheRootPath) else { return replyHandler(["ok": false, "error": "no such clip"], nil) }
+            if let e = play(path: p, rate: (b["rate"] as? NSNumber)?.floatValue ?? 1) { return replyHandler(["ok": false, "error": e], nil) }
+            replyHandler(["ok": true], nil)
+        case "pause": pause(); replyHandler(["ok": true], nil)
+        case "resume": resume(); replyHandler(["ok": true], nil)
+        case "stop": stop(); replyHandler(["ok": true], nil)
+        case "rate": setRate((b["rate"] as? NSNumber)?.floatValue ?? 1); replyHandler(["ok": true], nil)
+        case "devices": replyHandler(["devices": devices(), "state": state], nil)
+        case "device":
+            let ok = setDevice((b["name"] as? String) ?? "")
+            replyHandler(["ok": ok, "state": state], nil)
+        case "strip":
+            setStrip(db: (b["db"] as? NSNumber)?.floatValue, mute: b["mute"] as? Bool)
+            replyHandler(["ok": true, "state": state], nil)
+        default: replyHandler(nil, "unknown \(type)")
+        }
+    }
+}

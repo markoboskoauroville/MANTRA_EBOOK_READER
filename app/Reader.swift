@@ -27,6 +27,7 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         c.userContentController.add(self, name: "mantra")
         c.userContentController.addScriptMessageHandler(speech, contentWorld: .page, name: "speech")
         c.userContentController.addScriptMessageHandler(scan, contentWorld: .page, name: "scan")
+        c.userContentController.addScriptMessageHandler(NativeAudio.shared, contentWorld: .page, name: "audio")   // v9: sound out on the chosen device
         c.mediaTypesRequiringUserActionForPlayback = []
         c.preferences.setValue(true, forKey: "developerExtrasEnabled")
         webView = WKWebView(frame: .zero, configuration: c)
@@ -34,6 +35,7 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         webView.setValue(false, forKey: "drawsBackground")
         webView.allowsMagnification = false
         scan.webView = webView
+        NativeAudio.shared.webView = webView
     }
 
     func start() { webView.load(URLRequest(url: URL(string: "mantra://app/index.html")!)) }

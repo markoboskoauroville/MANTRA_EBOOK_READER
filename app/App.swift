@@ -4,7 +4,7 @@
 // Built only by the GitHub workflow (build.sh), never on the Mac.
 import AppKit
 
-let VERSION = 8
+let VERSION = 9
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reader.onTitle = { [weak self] t in self?.window.title = t }
         reader.onDragBar = { [weak self] b in self?.window.takeBar(b) }   // v5: the top bar moves the window
         reader.start()
+        Door.shared.reader = reader; Door.shared.start()   // v9 (R9): the API door, 127.0.0.1:8974
         // a book given on the command line (open --args, tests)
         let all = CommandLine.arguments.dropFirst()
         let args = all.filter { !$0.hasPrefix("-") }

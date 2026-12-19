@@ -4,7 +4,8 @@
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './foliate/view.js'
 import { makeScanBook } from './scan.js'
-import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, settings } from './speech.js'
+import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, settings, doorState, setEngine, setVoice } from './speech.js'
+import { startOutStrip } from './outstrip.js'
 
 const $ = s => document.querySelector(s)
 const native = window.webkit?.messageHandlers?.mantra
@@ -226,3 +227,20 @@ window.mantraFont = setFont
 const u = new URLSearchParams(location.search).get('url')
 if (u) open(u, decodeURIComponent(u.split('/').pop()), u)
 initSpeech(() => view, () => voiceKey, savePlace).finally(() => post({ type: 'ready' }))
+startOutStrip()
+
+// v9 (R9): the API door (app/Door.swift, 127.0.0.1:8974) works the reader through these, the same calls as the keys
+window.mantraDoor = {
+  state() {
+    const loc = view?.lastLocation
+    return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (loc?.index ?? -1) + 1,
+             pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, ...doorState() }
+  },
+  play() { if (!doorState().playing) readToggle(); return true },
+  pause() { if (doorState().playing) readToggle(); return true },
+  next() { view?.next(); return !!view },
+  prev() { view?.prev(); return !!view },
+  goto(n) { if (!view) return false; view.goTo(Math.max(0, (n | 0) - 1)); return true },
+  engine(e) { return setEngine(e) },
+  voice(v) { return setVoice(v) },
+}

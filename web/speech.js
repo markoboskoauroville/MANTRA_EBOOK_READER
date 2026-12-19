@@ -22,8 +22,36 @@ let prefs = { engine: 'live', voice: 'gwyneth', model: 'pocket', speed: 1 }   //
 let st = { playing: false, sents: [], idx: 0, doc: null, section: -1, token: 0, made: new Map(), chain: Promise.resolve(),
            marks: [], w: -1, raf: 0, turning: false, loaded: false, stepped: false }
 let status = { keys: { count: 0 }, engine: { up: false, voices: [] } }
-const audio = new Audio()
-audio.preservesPitch = true
+// v9 (R9): the sound is played by the app itself on the output device chosen in the top bar (app/Audio.swift), not by the
+// page: a web view's sound cannot be routed. This object keeps the old <audio> calls; its clock is the native player's
+// time (30 updates a second), smoothed between updates. In a plain browser (tests) it falls back to <audio>.
+const nativeAudio = window.webkit?.messageHandlers?.audio
+const audio = nativeAudio ? (() => {
+  const a = { file: '', started: false, playing: false, t: 0, at: 0, rate: 1, level: 0, onended: null }
+  window.__mantraAudio = {
+    tick(t, level, playing, ended) {
+      a.t = t; a.at = performance.now(); a.level = level; a.playing = playing
+      if (ended && a.onended) { a.started = false; a.onended() }
+      window.dispatchEvent(new CustomEvent('mantra-level', { detail: level }))
+    },
+  }
+  return {
+    get currentTime() { return a.playing ? a.t + (performance.now() - a.at) / 1000 * a.rate : a.t },
+    set playbackRate(r) { a.rate = r; nativeAudio.postMessage({ type: 'rate', rate: r }) },
+    get playbackRate() { return a.rate },
+    set onended(f) { a.onended = f },
+    load(file, rate) { a.file = file; a.rate = rate; a.started = false; a.t = 0; a.at = performance.now() },
+    get src() { return a.file },
+    async play() {
+      if (!a.file) throw new Error('nothing loaded')
+      const r = await nativeAudio.postMessage(a.started ? { type: 'resume' } : { type: 'play', file: a.file, rate: a.rate })
+      if (r && r.ok === false) throw new Error(r.error || 'the sound could not start')
+      a.started = true; a.playing = true; a.at = performance.now()
+    },
+    pause() { a.playing = false; nativeAudio.postMessage({ type: 'pause' }) },
+    removeAttribute() { a.file = ''; a.started = false; a.playing = false; a.t = 0; nativeAudio.postMessage({ type: 'stop' }) },
+  }
+})() : (() => { const x = new Audio(); x.preservesPitch = true; x.load2 = true; return x })()
 
 // ---------- the text of a section, cut into sentences, with a way back to the page (ranges) ----------
 function build(doc) {
@@ -240,10 +268,13 @@ async function playAt(i) {
   say('')
   st.marks = (r.marks || []).map(m => ({ t: m.t, a: s.map[Math.min(m.s, s.map.length - 1)], b: s.map[Math.min(m.e, s.map.length - 1)] }))
   st.w = -1
-  const bytes = Uint8Array.from(atob(r.audio), c => c.charCodeAt(0))
-  if (audio.src) URL.revokeObjectURL(audio.src)
-  audio.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))
-  audio.playbackRate = prefs.speed
+  if (nativeAudio) audio.load(r.file, prefs.speed)            // v9: the clip's file, played by the app on the chosen device
+  else {
+    const bytes = Uint8Array.from(atob(r.audio), c => c.charCodeAt(0))
+    if (audio.src) URL.revokeObjectURL(audio.src)
+    audio.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))
+    audio.playbackRate = prefs.speed
+  }
   audio.onended = () => { if (st.idx === i && st.playing) playAt(i + 1) }
   st.loaded = true
   if (!st.playing) return                       // paused while it was being made: Space plays it
@@ -406,3 +437,8 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   if (!SPEEDS.includes(prefs.speed)) prefs.speed = 1
   await refresh()
 }
+
+// v9 (R9): for the API door (reader.js window.mantraDoor)
+export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: prefs.voice, model: prefs.model, speed: prefs.speed, sentence: st.idx } }
+export function setEngine(e) { if (!['live', 'local', 'edge'].includes(e)) return false; setPref('engine', e); return true }
+export function setVoice(v) { if (!v) return false; setPref('voice', v); return true }
