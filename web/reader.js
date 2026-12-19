@@ -5,18 +5,23 @@
 import './foliate/view.js'
 import { makeScanBook } from './scan.js'
 import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, settings, doorState, setEngine, setVoice } from './speech.js'
-import { startOutStrip } from './outstrip.js'
+import { startOutStrip, openOut } from './outstrip.js'
+import { flatSelect, closeAll } from './flatselect.js'
 
 const $ = s => document.querySelector(s)
 const native = window.webkit?.messageHandlers?.mantra
 const post = m => native?.postMessage(m)
 
 let view = null, key = '', voiceKey = '', fontSize = Number(localStorage.fontSize || 110), saveTimer = 0
+// v14 (R10, rule no-serif-no-glass): the book's text is sans unless he chooses SERIF in Settings
+let face = localStorage.bookFace === 'serif' ? 'serif' : 'sans'
+const SANS = 'system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif'
 
 const bookCSS = () => `
   html { color-scheme: dark; }
   html, body { background: #1e1a16 !important; color: #e9e0d0 !important; }
   body { font-size: ${fontSize}% !important; }
+  ${face === 'sans' ? `body, h1, h2, h3, h4, h5, h6, p, span, div, li, td, th, dt, dd, blockquote, em, strong, b, i, small, font, a, cite, q, sup, sub { font-family: ${SANS} !important; }` : ''}
   p, li, blockquote, dd { line-height: 1.55; text-align: justify; hyphens: auto; -webkit-hyphens: auto; widows: 2; orphans: 2; }
   a:link, a:visited { color: #ffb56b !important; }
   h1, h2, h3, h4, h5, h6, p, span, div, li, td, th, dt, dd, blockquote, em, strong, b, i, small, font { color: inherit !important; background-color: transparent !important; }
@@ -214,6 +219,26 @@ function askOpen() {
 
 for (const e of document.querySelectorAll('[data-view]')) e.onclick = () => switchView(e.dataset.view)
 $('#ocrLang').onchange = e => setOcrLang(e.target.value)
+flatSelect($('#ocrLang'))
+function setFace(f) {
+  face = f; localStorage.bookFace = f
+  for (const e of document.querySelectorAll('[data-face]')) e.classList.toggle('chosen', e.dataset.face === face)
+  view?.renderer.setStyles?.(bookCSS())
+}
+for (const e of document.querySelectorAll('[data-face]')) e.onclick = () => setFace(e.dataset.face)
+setFace(face)
+// v14: the API door's /menu opens a flat menu for a picture of it OPEN (tests, no hand on the screen)
+window.mantraMenu = async name => {
+  closeAll()
+  if (name === 'close') return true
+  if (name === 'out') { await openOut(); return true }
+  const ids = { voice: '#voiceSel', edge: '#edgeSel', ocr: '#ocrLang' }
+  if (!ids[name]) return false
+  settings(true); await new Promise(r => setTimeout(r, 700))
+  if (name === 'ocr') $('#ocrRow').hidden = false
+  $(ids[name]).nextElementSibling?.querySelector('.fl-btn')?.click()
+  return true
+}
 $('#openBtn').onclick = askOpen
 $('#openLink').onclick = askOpen
 $('#tocLink').onclick = () => { $('#toc').classList.toggle('show'); $('#tocLink').classList.toggle('here') }

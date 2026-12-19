@@ -9,6 +9,7 @@
 // Word timing (MANTRA_MANIFEST modules/word-timing.md): match by POSITION, never by text; never scale by the speed.
 // v4: on a scanned page (scan.js, page view) the same ranges light boxes drawn over the picture instead (scanLight).
 import { scanLight } from './scan.js'
+import { flatSelect } from './flatselect.js'
 
 const $ = s => document.querySelector(s)
 const native = window.webkit?.messageHandlers?.speech
@@ -447,6 +448,7 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   for (const e of document.querySelectorAll('[data-engine]')) e.onclick = () => setPref('engine', e.dataset.engine)
   for (const e of document.querySelectorAll('[data-model]')) e.onclick = () => setPref('model', e.dataset.model)
   $('#voiceSel').onchange = e => setPref('voice', e.target.value)
+  flatSelect($('#voiceSel')); flatSelect($('#edgeSel'))
   $('#edgeSel').onchange = e => e.target.value && setPref('edgeVoice', e.target.value)
   $('#edgeSample').onclick = sample
   $('#chooseKey').onclick = async () => { const k = await ask({ type: 'chooseKeyFile' }); if (k) status.keys = k; paint() }

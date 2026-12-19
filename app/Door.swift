@@ -117,12 +117,17 @@ final class Door {
             guard au.setDevice(n) else { return done(["ok": false, "message": "no such output; GET /devices lists them", "devices": au.devices()]) }
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
+        case ("POST", "/menu"):     // v14: open a flat menu (out | voice | edge | ocr | close) for a picture of it OPEN
+            let n = ((a["name"] as? String) ?? "").lowercased()
+            guard ["out", "voice", "edge", "ocr", "close"].contains(n) else { return done(["ok": false, "message": "name: out, voice, edge, ocr or close"]) }
+            reader?.webView.evaluateJavaScript("window.mantraMenu && window.mantraMenu(\(Door.js(n)))", completionHandler: nil)
+            done(["ok": true, "menu": n])
         case ("POST", "/strip"):
             au.setStrip(db: (a["db"] as? NSNumber)?.floatValue, mute: a["mute"] as? Bool)
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /state /devices; POST /open {path} /play /pause /next /prev /goto {page} /engine {live|local|edge} /voice {voice} /device {name} /strip {db, mute}"])
+            done(["ok": false, "message": "GET /state /devices; POST /open {path} /play /pause /next /prev /goto {page} /engine {live|local|edge} /voice {voice} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 

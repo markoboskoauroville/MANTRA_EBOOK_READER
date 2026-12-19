@@ -323,7 +323,7 @@ export function layout(page, neighbours = []) {
 const STYLE_PAGE = `
   html, body { margin: 0 !important; padding: 0 !important; }
   svg.scan { display: block; width: 100%; height: auto; margin: 0 auto; }
-  svg.scan text { fill: transparent; white-space: pre; font-family: Georgia, serif; cursor: text; }
+  svg.scan text { fill: transparent; white-space: pre; font-family: system-ui, -apple-system, sans-serif; cursor: text; }
   svg.scan text::selection { fill: transparent; background: #e9853b66; }
 `
 const STYLE_TEXT = `

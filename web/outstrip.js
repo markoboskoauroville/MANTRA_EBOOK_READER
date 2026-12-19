@@ -1,6 +1,7 @@
 // outstrip.js (v9, R9): the output strip in the top bar, upper right (Marko 19.12.2026: "Up there, upper right corner, output
 // audio device"). The AAM standard (memory aam-mixer-standard): device + dB volume + mute + meter, remembered by the app,
 // -12 dB when new, never the Mac's volume. The sound itself is played by app/Audio.swift on the chosen device.
+import { flatList } from './flatselect.js'
 const native = window.webkit?.messageHandlers?.audio
 const $ = s => document.querySelector(s)
 
@@ -21,20 +22,11 @@ async function fill() {
   list = r.devices
   paint(r.state)
 }
-function row(name, uid) {
-  const d = document.createElement('div')
-  d.innerHTML = '<b></b><span></span>'
-  d.firstChild.textContent = uid === chosen ? '✓' : ''
-  d.lastChild.textContent = name
-  d.onclick = async e => { e.stopPropagation(); close(); paint((await native.postMessage({ type: 'device', name: uid })).state) }
-  return d
-}
-function close() { $('#outList').classList.remove('show'); $('#outDev').classList.remove('open') }
-async function open() {
+let menu = null
+export async function openOut() {
   await fill()                                                    // a device plugged in since: listed when the menu opens
-  const box = $('#outList')
-  box.replaceChildren(row('Mac default', ''), document.createElement('hr'), ...list.map(d => row(d.name, d.uid)))
-  box.classList.add('show'); $('#outDev').classList.add('open')
+  menu.open([{ label: 'Mac default', value: '', on: !chosen }, 'line', ...list.map(d => ({ label: d.name, value: d.uid, on: d.uid === chosen }))],
+    async uid => paint((await native.postMessage({ type: 'device', name: uid })).state))
 }
 
 export async function startOutStrip() {
@@ -42,9 +34,8 @@ export async function startOutStrip() {
   if (!native || !box) { if (box) box.hidden = true; return }
   box.hidden = false
   await fill()
-  $('#outDev').onclick = e => { e.stopPropagation(); $('#outList').classList.contains('show') ? close() : open() }
-  document.addEventListener('click', close)
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') close() })
+  menu = flatList($('#outWrap'), $('#outDev'))
+  $('#outDev').onclick = e => { e.stopPropagation(); menu.shown ? menu.close() : openOut() }
   $('#outDb').oninput = async e => paint((await native.postMessage({ type: 'strip', db: +e.target.value })).state)
   $('#outDb').ondblclick = async () => paint((await native.postMessage({ type: 'strip', db: 0 })).state)
   $('#outMute').onclick = async () => paint((await native.postMessage({ type: 'strip', mute: !$('#outMute').classList.contains('on') })).state)

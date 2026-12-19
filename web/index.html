@@ -56,7 +56,19 @@
   #settings .line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   #settings .v{font:13px var(--mono);color:var(--ink);word-break:break-all}
   #settings .q{font:12px var(--mono);color:var(--mu)}
-  #settings select{background:#1e1a16;color:var(--ink);border:1px solid var(--ln);border-radius:8px;padding:6px 8px;font:13px var(--sans)}
+  /* v14 (R10, rule no-serif-no-glass): ONE flat dropdown (flatselect.js), AAM's look: sans name + chevron, flat dark list */
+  .fl-wrap{position:relative;display:inline-flex}
+  .fl-btn{display:inline-flex;align-items:center;gap:6px;max-width:340px;background:none;border:0;border-bottom:1px solid var(--ln);padding:4px 2px;color:var(--ac2);font:500 13px var(--sans);letter-spacing:0;text-transform:none;cursor:pointer}
+  .fl-btn .fl-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fl-btn .fl-chev,#outDev .chev{font-size:10px;margin-left:2px}
+  .fl-btn:hover,.fl-btn.open{color:#fff}
+  .fl-list{position:absolute;top:calc(100% + 6px);left:0;min-width:220px;max-height:50vh;overflow:auto;background:#1e1a16;border:1px solid var(--ln);border-radius:6px;padding:4px 0;z-index:60;display:none;text-transform:none;letter-spacing:0}
+  #outWrap .fl-list{left:auto;right:0}
+  .fl-list.show{display:block}
+  .fl-list div{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 8px;font:12.5px var(--sans);color:var(--ink);white-space:nowrap;cursor:pointer}
+  .fl-list div b{width:12px;font-weight:400;color:#33D17A}
+  .fl-list div:hover{background:#ffffff12}
+  .fl-list hr{border:0;border-top:1px solid var(--ln);margin:4px 0}
   #settings .mp-btn{padding:7px 14px;font-size:13px}
   /* v9: the output strip, upper right (outstrip.js) */
   #outStrip{display:inline-flex;align-items:center;gap:8px;letter-spacing:0;text-transform:none}
@@ -70,12 +82,6 @@
   #outDev:hover,#outDev.open{color:#fff}
   #outDev .hair{position:absolute;left:19px;right:0;bottom:0;height:2px;background:#ffffff14;border-radius:1px;overflow:hidden}
   #outDev .hair i{display:block;height:100%;width:0;background:#33D17A}
-  #outList{position:absolute;top:calc(100% + 6px);right:0;min-width:200px;max-height:60vh;overflow:auto;background:#1e1a16;border:1px solid var(--ln);border-radius:6px;padding:4px 0;z-index:50;display:none}
-  #outList.show{display:block}
-  #outList div{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 8px;font:12px var(--sans);color:var(--ink);white-space:nowrap;cursor:pointer}
-  #outList div b{width:12px;font-weight:400;color:#33D17A}
-  #outList div:hover{background:#ffffff12}
-  #outList hr{border:0;border-top:1px solid var(--ln);margin:4px 0}
   #outDb{-webkit-appearance:none;appearance:none;width:64px;height:14px;background:transparent;cursor:pointer}
   #outDb::-webkit-slider-runnable-track{height:2px;background:#ffffff33;border-radius:1px}
   #outDb::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:12px;margin-top:-5px;border-radius:2px;background:#fff;border:0;box-shadow:none}
@@ -98,7 +104,7 @@
     <a class="mp-link" id="settingsLink">Voice</a>
     <span class="sep">·</span>
     <span id="outStrip" hidden title="Where the voice plays (AAM strip: device, volume, mute, meter)">
-      <span id="outWrap"><button id="outDev" title="Sound out"><svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10L5 10H2z"/><path d="M11 5.2a4 4 0 0 1 0 5.6l-.8-.8a2.9 2.9 0 0 0 0-4z"/><path d="M12.6 3.6a6.3 6.3 0 0 1 0 8.8l-.8-.8a5.2 5.2 0 0 0 0-7.2z"/></svg><span id="outName">Mac default</span><span class="chev">⌄</span><i class="hair"><i id="outHair"></i></i></button><div id="outList" data-no-drag></div></span><input id="outDb" type="range" min="-60" max="6" step="1" title="volume, dB (double click = 0 dB)"><span id="outDbText"></span><button id="outMute" title="mute">M</button><span id="outMeter"><i></i></span>
+      <span id="outWrap"><button id="outDev" title="Sound out"><svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10L5 10H2z"/><path d="M11 5.2a4 4 0 0 1 0 5.6l-.8-.8a2.9 2.9 0 0 0 0-4z"/><path d="M12.6 3.6a6.3 6.3 0 0 1 0 8.8l-.8-.8a5.2 5.2 0 0 0 0-7.2z"/></svg><span id="outName">Mac default</span><span class="chev">⌄</span><i class="hair"><i id="outHair"></i></i></button></span><input id="outDb" type="range" min="-60" max="6" step="1" title="volume, dB (double click = 0 dB)"><span id="outDbText"></span><button id="outMute" title="mute">M</button><span id="outMeter"><i></i></span>
     </span>
   </nav>
 </header>
@@ -151,6 +157,11 @@
       <div class="line"><select id="edgeSel"></select><button class="mp-btn" id="edgeSample">▶ Sample</button></div>
       <div class="q" id="edgeVer"></div>
       <div class="q">This is Microsoft's voice service for the Edge browser, used without a key or account. It is not an official public API: Microsoft can change or refuse it. When it does, the book goes on with LOCAL and the reader says so.</div>
+    </div>
+    <div class="row">
+      <div class="mp-label">Book text face</div>
+      <div class="line"><span class="eng" data-face="sans">SANS</span><span class="eng" data-face="serif">SERIF</span></div>
+      <div class="q">Sans unless you choose otherwise; the book's own serif face is used only with SERIF.</div>
     </div>
     <div class="row" id="ocrRow" hidden>
       <div class="mp-label">Scanned book · language of the text (the Mac's OCR)</div>
