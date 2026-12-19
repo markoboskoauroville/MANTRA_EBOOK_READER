@@ -383,12 +383,24 @@ function stop(msg, why) {
 
 export function toggle() {
   if (st.playing) {                     // pause: the sentence band stays, softly; Space again goes on from here
-    ev('pause'); st.playing = false; audio.pause(); paint(); return
+    ev('pause'); st.playing = false; st.waiting = false; audio.pause(); paint(); return
   }
   if (!getView()) return say('Open a book first.')
   st.asked = performance.now(); st.p2s = null; st.p2sFrom = 'resume'           // v19 (R6): Play -> sound, measured here, given to the door
   if (prefs.engine === 'live' && !status.keys.count) return say('No Speechify key found. Choose the key file in Settings, or read with LOCAL.', true)
   st.playing = true; paint()
+  // v24 (R6, the real stop of p. 320): Play while a page is still opening (a scanned page waits for its OCR) read the OLD
+  // page, and the new page's load then stopped the reading after one sentence. Now Play waits for that page, says so,
+  // and its load does not count as a page turned by hand
+  if (navWait) {
+    ev('play waits for the page'); say('opening the page…'); st.waiting = true
+    navWait.then(() => { if (!st.waiting) return; st.waiting = false; if (st.playing) begin() })
+    return
+  }
+  begin()
+}
+
+function begin() {
   if (!prepare()) { st.playing = false; paint(); return say('Nothing to read on this page.') }
   const s = st.sents[st.idx]
   // go on where it paused: only the clip made for THIS sentence of THIS page (v21)
@@ -431,10 +443,33 @@ export function warm(tries = 8) {
     if (!prepare()) { if (tries > 0) warm(tries - 1); return }
     const i = firstOnPage()
     for (let k = 0; k < 3 && i + k < st.sents.length; k++) make(i + k)
-  }, 500)
+    warmNext()                                    // v24: and the next page's first sentences (a page turn finds them)
+  }, 150)                                         // v24: 150 ms, not 500: Edge needs 2.5 s+ itself, start sooner
 }
 
-export function onLoad() { if (!st.turning && st.playing) stop('', 'a page was loaded by hand') }
+export function onLoad() {
+  if (!st.turning && st.playing && !st.waiting) stop('', 'a page was loaded by hand')
+  if (navWait) { navLoaded = true; clearTimeout(navTimer); navTimer = setTimeout(endNav, 1500) }   // relocate ends it sooner
+}
+export function onRelocate() { if (navLoaded) endNav() }
+
+// v24: a page being opened, from any path (keys, contents, the door, the page bar): every section's load() is watched,
+// the wait ends at the relocate after its load (the page is laid out and its place known), or when the load failed
+let navWait = null, navDone = null, navLoaded = false, navTimer = 0
+function endNav() { clearTimeout(navTimer); navLoaded = false; const d = navDone; navWait = null; navDone = null; d?.() }
+export function watchNav(view) {
+  for (const sec of view?.book?.sections || []) {
+    if (!sec?.load || sec.__watched) continue
+    const load = sec.load.bind(sec); sec.__watched = true
+    sec.load = (...a) => {
+      if (!navWait) navWait = new Promise(r => { navDone = r })
+      navLoaded = false
+      const p = Promise.resolve(load(...a))
+      p.catch(() => endNav())
+      return p
+    }
+  }
+}
 
 // ---------- the controls ----------
 function say(text, offerLocal) {
