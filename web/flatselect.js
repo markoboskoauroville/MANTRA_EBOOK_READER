@@ -25,7 +25,10 @@ export function flatList(wrap, anchor) {
         d.onclick = e => { e.stopPropagation(); me.close(); pick(r.value) }
         return d
       }))
-      box.classList.add('show'); anchor.classList.add('open')
+      box.classList.remove('up'); box.classList.add('show'); anchor.classList.add('open')
+      // no room below (the end of the Settings card, the bottom of the window): it opens upward
+      const r = box.getBoundingClientRect(), a = anchor.getBoundingClientRect()
+      if (r.bottom > window.innerHeight - 8 && a.top > window.innerHeight - a.bottom) box.classList.add('up')
       box.querySelector('div b:not(:empty)')?.parentElement.scrollIntoView({ block: 'nearest' })
     },
     close() { box.classList.remove('show'); anchor.classList.remove('open') },
