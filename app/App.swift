@@ -4,7 +4,7 @@
 // Built only by the GitHub workflow (build.sh), never on the Mac.
 import AppKit
 
-let VERSION = 9
+let VERSION = 10
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // a book given on the command line (open --args, tests)
         let all = CommandLine.arguments.dropFirst()
         let args = all.filter { !$0.hasPrefix("-") }
-        // tests: --read starts reading aloud when the book is open; --engine=live|local picks the engine first
+        // tests: --read starts reading aloud when the book is open; --engine=live|local|edge picks the engine first
         if all.contains("--read") {
             reader.autoRead = all.first { $0.hasPrefix("--engine=") }.map { String($0.dropFirst(9)) } ?? ""
         }

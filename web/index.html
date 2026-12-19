@@ -105,6 +105,7 @@
     <a class="rk" id="speedBtn" title="speed">1.0×</a>
     <span class="eng" data-engine="live">LIVE</span>
     <span class="eng" data-engine="local">LOCAL</span>
+    <span class="eng" data-engine="edge">EDGE</span>
     <span id="rstatus"></span>
   </div>
   <a class="mp-link k" id="prev">‹ back</a>
@@ -118,7 +119,7 @@
     <div class="mp-eyebrow">The voice of the book</div>
     <div class="row">
       <div class="mp-label">Engine</div>
-      <div class="line"><span class="eng" data-engine="live">LIVE · Speechify Beatrice</span><span class="eng" data-engine="local">LOCAL · Voice Engine</span></div>
+      <div class="line"><span class="eng" data-engine="live">LIVE · Speechify Beatrice</span><span class="eng" data-engine="local">LOCAL · Voice Engine</span><span class="eng" data-engine="edge">EDGE · Microsoft Edge voices</span></div>
     </div>
     <div class="row">
       <div class="mp-label">Speechify key file</div>
@@ -128,6 +129,12 @@
     <div class="row">
       <div class="mp-label">Local voice</div>
       <div class="line"><select id="voiceSel"></select><span class="eng" data-model="pocket">FAST</span><span class="eng" data-model="qwen06">QUALITY</span></div>
+    </div>
+    <div class="row">
+      <div class="mp-label">Edge voice (free, no key)</div>
+      <div class="line"><select id="edgeSel"></select><button class="mp-btn" id="edgeSample">▶ Sample</button></div>
+      <div class="q" id="edgeVer"></div>
+      <div class="q">This is Microsoft's voice service for the Edge browser, used without a key or account. It is not an official public API: Microsoft can change or refuse it. When it does, the book goes on with LOCAL and the reader says so.</div>
     </div>
     <div class="row" id="ocrRow" hidden>
       <div class="mp-label">Scanned book · language of the text (the Mac's OCR)</div>

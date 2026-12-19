@@ -2,6 +2,8 @@
 // Two engines, one sentence at a time, each sentence's audio + word marks cached per book (never bought twice):
 //   live  = Speechify, voice Beatrice (beatrice_32, simba-3.2, the model his ears approved), word marks free with the audio.
 //   local = the Voice Engine on this Mac (the one API, http://127.0.0.1:8837 POST /say), a cloned voice; marks from the engine.
+//   edge  = (v10, R8) Microsoft Edge's neural voices, free, no key: also through the Voice Engine (/say engine "edge"), which
+//           holds edge-tts and upgrades it when Microsoft changes its token; marks are Edge's word boundaries on the words.
 // KEYS: read at runtime from the key FILE he picks in Settings (the standard Open panel; the path is remembered in
 // UserDefaults "speechifyKeyFile"). Keys are found by shape (sk_...), rotated when one is spent or refused. A key is never
 // logged, never sent to the page: the page only learns the count, which one is in use and its last 4 characters.
@@ -115,6 +117,17 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         } else {
             s["engine"] = ["up": false, "voices": [String](), "current": ""]
         }
+        // v10 (R8): the Edge voices, through the same Voice Engine; the picks come first, Croatian among them
+        if let data = get(Speech.engineURL + "/edge/voices", timeout: 6),
+           let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let voices = (j["voices"] as? [[String: Any]] ?? []).compactMap { v -> [String: String]? in
+                guard let n = v["name"] as? String else { return nil }
+                return ["name": n, "label": (v["label"] as? String) ?? n, "lang": (v["lang"] as? String) ?? ""]
+            }
+            s["edge"] = ["up": true, "voices": voices, "version": (j["version"] as? String) ?? "", "repair": (j["repair"] as? String) ?? ""]
+        } else {
+            s["edge"] = ["up": false, "voices": [[String: String]](), "version": "", "repair": ""]
+        }
         return s
     }
 
@@ -122,7 +135,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     func sentence(text: String, engine: String, voice: String, model: String, book: String) -> [String: Any] {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return ["ok": false, "error": "empty sentence"] }
-        let who = engine == "live" ? "live|\(Speech.voiceID)|\(Speech.models[0])" : "local2|\(voice)|\(model)"
+        let who = engine == "live" ? "live|\(Speech.voiceID)|\(Speech.models[0])" : engine == "edge" ? "edge|\(voice)" : "local2|\(voice)|\(model)"
         let dir = cacheRoot.appendingPathComponent(String(hash(book).prefix(16)))
         let base = dir.appendingPathComponent(String(hash(who + "\n" + text).prefix(24)))
         let mp3 = base.appendingPathExtension("mp3"), js = base.appendingPathExtension("json")
@@ -131,7 +144,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
            let marks = try? JSONSerialization.jsonObject(with: m) {
             return ["ok": true, "file": mp3.path, "marks": marks, "cached": true]
         }
-        let made = engine == "live" ? speechify(text) : local(text, voice: voice, model: model)
+        let made = engine == "live" ? speechify(text) : engine == "edge" ? edge(text, voice: voice) : local(text, voice: voice, model: model)
         guard let r = made.0 else { return ["ok": false, "error": made.1 ?? "no audio", "allSpent": made.1 == Speech.allSpent] }
         let (audio, marks) = r
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -196,11 +209,28 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     private func local(_ text: String, voice: String, model: String) -> ((Data, [[String: Double]])?, String?) {
         var body: [String: Any] = ["text": text, "engine": "clone", "model": model, "exact": true]   // v5 (R6): measured word times
         if !voice.isEmpty { body["voice"] = voice }
+        return say(body)
+    }
+
+    /// v10 (R8): an Edge voice through the Voice Engine. A refusal comes back as the engine's own reason (400 + error),
+    /// which the page shows before it falls back to LOCAL.
+    private func edge(_ text: String, voice: String) -> ((Data, [[String: Double]])?, String?) {
+        var body: [String: Any] = ["text": text, "engine": "edge"]
+        if !voice.isEmpty { body["voice"] = voice }
+        let r = say(body)
+        if r.0 == nil, let e = r.1, !e.contains("not running") { return (nil, "EDGE: " + e) }
+        return r
+    }
+
+    private func say(_ body: [String: Any]) -> ((Data, [[String: Double]])?, String?) {
         var req = URLRequest(url: URL(string: Speech.engineURL + "/say")!, timeoutInterval: 300)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let (data, code) = send(req)
+        if code == 400, let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let e = j["error"] as? String {
+            return (nil, e)
+        }
         guard code == 200, let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let url = j["url"] as? String, let audio = get(Speech.engineURL + url, timeout: 60), !audio.isEmpty
         else { return (nil, code == 0 ? "The Voice Engine is not running (127.0.0.1:8837)." : "The Voice Engine answered \(code).") }

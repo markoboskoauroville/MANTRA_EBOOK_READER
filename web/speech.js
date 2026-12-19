@@ -1,5 +1,6 @@
-// speech.js (v3): the book that reads to you. Two engines, chosen with the LIVE / LOCAL switch and remembered:
-//   live  = Speechify, Beatrice; local = a cloned voice of the Voice Engine on this Mac (127.0.0.1:8837), gwyneth by default.
+// speech.js (v3): the book that reads to you. Three engines, chosen with the LIVE / LOCAL / EDGE switch and remembered:
+//   live  = Speechify, Beatrice; local = a cloned voice of the Voice Engine on this Mac (127.0.0.1:8837), gwyneth by default;
+//   edge  = (v10, R8) Microsoft Edge's neural voices through the same Voice Engine: free, no key, light. Refused -> LOCAL, said.
 // The Swift side (app/Speech.swift) makes or finds each sentence (audio + word marks, cached per book); this page cuts the
 // section into sentences, plays them one after another, prepares the next ones ahead, and lights the text exactly like
 // MA Reader Web: the sentence a yellow band #ffd93b with dark ink, the word being said a red block #e23b4e with white ink,
@@ -18,10 +19,12 @@ const SPEEDS = [0.8, 0.9, 1, 1.1, 1.2, 1.4, 1.6]
 const MAX = 900                                   // a sentence longer than this is read in parts, cut at a word
 
 let getView = () => null, getBook = () => '', savePlace = () => {}
-let prefs = { engine: 'live', voice: 'gwyneth', model: 'pocket', speed: 1 }   // LOCAL = gwyneth (Marko, 19.12.2026)
+let prefs = { engine: 'live', voice: 'gwyneth', model: 'pocket', speed: 1, edgeVoice: 'en-US-AvaMultilingualNeural' }   // LOCAL = gwyneth (Marko, 19.12.2026)
+const ENGINES = { live: 'Speechify', local: 'local', edge: 'Edge' }
+const voiceOf = e => e === 'edge' ? prefs.edgeVoice : prefs.voice
 let st = { playing: false, sents: [], idx: 0, doc: null, section: -1, token: 0, made: new Map(), chain: Promise.resolve(),
            marks: [], w: -1, raf: 0, turning: false, loaded: false, stepped: false }
-let status = { keys: { count: 0 }, engine: { up: false, voices: [] } }
+let status = { keys: { count: 0 }, engine: { up: false, voices: [] }, edge: { up: false, voices: [] } }
 // v9 (R9): the sound is played by the app itself on the output device chosen in the top bar (app/Audio.swift), not by the
 // page: a web view's sound cannot be routed. This object keeps the old <audio> calls; its clock is the native player's
 // time (30 updates a second), smoothed between updates. In a plain browser (tests) it falls back to <audio>.
@@ -203,10 +206,10 @@ function firstOnPage() {
 }
 
 function make(i) {
-  const key = prefs.engine + '|' + prefs.voice + '|' + prefs.model + '|' + i
+  const key = prefs.engine + '|' + voiceOf(prefs.engine) + '|' + prefs.model + '|' + i
   if (!st.made.has(key)) {
     const text = st.sents[i].text
-    const req = { type: 'sentence', text, engine: prefs.engine, voice: prefs.voice, model: prefs.model, book: getBook() }   // v5: text already squeezed
+    const req = { type: 'sentence', text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, book: getBook() }   // v5: text already squeezed
     // one at a time, in reading order: the local engine makes one clip at a time anyway
     const p = st.chain.catch(() => {}).then(async () => {
       const t0 = performance.now()
@@ -251,7 +254,7 @@ async function playAt(i) {
   const wait = setInterval(() => {
     if (my !== st.token) return
     const secs = Math.round((performance.now() - t0) / 1000)
-    say(`making the ${prefs.engine === 'local' ? 'local' : 'Speechify'} voice… ${secs} s`)
+    say(`${edgeNote ? 'EDGE was refused, so LOCAL reads. ' : ''}making the ${ENGINES[prefs.engine] || prefs.engine} voice… ${secs} s`)
     // the local engine can be slow when the Mac is short of memory: offer the voice that is ready now
     if (prefs.engine === 'local' && secs >= 4 && status.keys.count) {
       const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = 'Read with LIVE now'
@@ -264,8 +267,15 @@ async function playAt(i) {
   if (my !== st.token) return
   const took = (performance.now() - t0) / 1000
   if (took > 0.3) console.log(`[speech] sentence ${i} ready in ${took.toFixed(2)} s (${prefs.engine}${r?.cached ? ', cache' : ''})`)
+  // v10 (R8): EDGE refused (Microsoft changed or refused its service): read on with LOCAL and say so
+  if (!r?.ok && prefs.engine === 'edge' && status.engine.up && !/not running/.test(r?.error || '')) {
+    setPref('engine', 'local', true); edgeNote = true
+    say(`${r?.error || 'EDGE did not answer.'} Reading with LOCAL.`)
+    return playAt(i)
+  }
   if (!r?.ok) return failed(r)
-  say('')
+  if (!edgeNote) say('')
+  edgeNote = false
   st.marks = (r.marks || []).map(m => ({ t: m.t, a: s.map[Math.min(m.s, s.map.length - 1)], b: s.map[Math.min(m.e, s.map.length - 1)] }))
   st.w = -1
   if (nativeAudio) audio.load(r.file, prefs.speed)            // v9: the clip's file, played by the app on the chosen device
@@ -310,6 +320,7 @@ async function nextSection(my) {
   playAt(0)
 }
 
+let edgeNote = false
 function failed(r) {
   st.playing = false; paint()
   if (r?.allSpent) say('Every Speechify key is at its limit.', true)
@@ -341,7 +352,7 @@ export function toggle() {
 
 // the app's --read (tests): the engine named, then read from the page shown
 export function start(engine) {
-  if (engine === 'live' || engine === 'local') setPref('engine', engine)
+  if (engine === 'live' || engine === 'local' || engine === 'edge') setPref('engine', engine)
   if (!st.playing) setTimeout(toggle, 600)
 }
 
@@ -379,6 +390,7 @@ function paint() {
     e.classList.toggle('chosen', e.dataset.engine === prefs.engine)
     if (e.dataset.engine === 'live') { e.classList.toggle('off', noKey); e.title = noKey ? 'no Speechify key found' : 'Speechify, Beatrice' }
     if (e.dataset.engine === 'local') { e.classList.toggle('off', !status.engine.up); e.title = status.engine.up ? 'Voice Engine on this Mac' : 'the Voice Engine is not running' }
+    if (e.dataset.engine === 'edge') { e.classList.toggle('off', !status.edge?.up); e.title = status.edge?.up ? 'Microsoft Edge voice, free: ' + prefs.edgeVoice : 'the Voice Engine is not running' }
   }
   // settings
   const k = status.keys
@@ -391,14 +403,21 @@ function paint() {
   for (const v of voices) sel.append(new Option(v, v, false, v === (prefs.voice || status.engine.current)))
   if (!voices.length) sel.append(new Option('the Voice Engine is not running', ''))
   for (const e of document.querySelectorAll('[data-model]')) e.classList.toggle('chosen', e.dataset.model === prefs.model)
+  // v10 (R8): the Edge voices, the picks first (Croatian among them), then every other one by language
+  const es = $('#edgeSel'), ev = status.edge?.voices || []
+  es.innerHTML = ''
+  for (const v of ev) es.append(new Option(v.label, v.name, false, v.name === prefs.edgeVoice))
+  if (!ev.length) es.append(new Option('the Voice Engine is not running', ''))
+  if (ev.length && !ev.some(v => v.name === prefs.edgeVoice)) es.append(new Option(prefs.edgeVoice, prefs.edgeVoice, false, true))
+  $('#edgeVer').textContent = status.edge?.version ? `edge-tts ${status.edge.version}` + (status.edge.repair ? ` · ${status.edge.repair}` : '') : ''
   $('#cachePath').textContent = status.cache || ''
   $('#cacheSize').textContent = mb(status.cacheBytes || 0)
 }
 const mb = n => n < 1e6 ? Math.round(n / 1e3) + ' KB' : (n / 1e6).toFixed(1) + ' MB'
 
-function setPref(k, v) {
+function setPref(k, v, quiet) {
   if (prefs[k] === v) return
-  const restart = st.playing && (k === 'engine' || k === 'voice' || k === 'model')
+  const restart = !quiet && st.playing && (k === 'engine' || k === 'voice' || k === 'model' || (k === 'edgeVoice' && prefs.engine === 'edge'))
   prefs[k] = v
   ask({ type: 'setPrefs', prefs })
   if (k === 'speed') audio.playbackRate = v
@@ -426,6 +445,8 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   for (const e of document.querySelectorAll('[data-engine]')) e.onclick = () => setPref('engine', e.dataset.engine)
   for (const e of document.querySelectorAll('[data-model]')) e.onclick = () => setPref('model', e.dataset.model)
   $('#voiceSel').onchange = e => setPref('voice', e.target.value)
+  $('#edgeSel').onchange = e => e.target.value && setPref('edgeVoice', e.target.value)
+  $('#edgeSample').onclick = sample
   $('#chooseKey').onclick = async () => { const k = await ask({ type: 'chooseKeyFile' }); if (k) status.keys = k; paint() }
   $('#clearCache').onclick = async () => { const s = await ask({ type: 'clearCache' }); if (s?.keys) status = s; paint() }
   $('#showCache').onclick = () => ask({ type: 'showCache' })
@@ -438,7 +459,23 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   await refresh()
 }
 
+// v10 (R8): hear an Edge voice before choosing it: one sentence in its language, made and cached like any other
+async function sample() {
+  const v = $('#edgeSel').value
+  if (!v) return
+  if (st.playing) { st.playing = false; audio.pause(); paint() }
+  const hr = v.startsWith('hr-')
+  const text = hr ? 'Dobar dan. Ovo je glas koji će vam čitati knjigu.' : 'Hello. This is the voice that will read your book to you.'
+  const note = $('#edgeVer'), was = note.textContent
+  note.textContent = 'making the sample…'
+  const r = await ask({ type: 'sentence', text, engine: 'edge', voice: v, model: '', book: 'samples' })
+  note.textContent = r?.ok ? was : (r?.error || 'no answer')
+  if (!r?.ok) return
+  st.loaded = false; st.token++
+  if (nativeAudio) { audio.load(r.file, 1); audio.onended = null; audio.play().catch(() => {}) }
+}
+
 // v9 (R9): for the API door (reader.js window.mantraDoor)
-export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: prefs.voice, model: prefs.model, speed: prefs.speed, sentence: st.idx } }
+export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, speed: prefs.speed, sentence: st.idx } }
 export function setEngine(e) { if (!['live', 'local', 'edge'].includes(e)) return false; setPref('engine', e); return true }
-export function setVoice(v) { if (!v) return false; setPref('voice', v); return true }
+export function setVoice(v) { if (!v) return false; setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', v); return true }
