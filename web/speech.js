@@ -253,6 +253,12 @@ export function toggle() {
   playAt(st.stepped ? st.idx : firstOnPage())
 }
 
+// the app's --read (tests): the engine named, then read from the page shown
+export function start(engine) {
+  if (engine === 'live' || engine === 'local') setPref('engine', engine)
+  if (!st.playing) setTimeout(toggle, 600)
+}
+
 export function step(d) {
   if (!getView() || !prepare()) return
   const i = Math.max(0, Math.min(st.sents.length - 1, st.idx + d))
@@ -339,7 +345,7 @@ export async function initSpeech(viewGetter, bookGetter) {
   $('#showCache').onclick = () => ask({ type: 'showCache' })
   $('#settingsLink').onclick = () => settings(true)
   $('#closeSettings').onclick = () => settings(false)
-  window.mantraRead = { toggle, settings, step }
+  window.mantraRead = { toggle, settings, step, start }
   const p = await ask({ type: 'getPrefs' })
   if (p?.prefs) prefs = { ...prefs, ...p.prefs }
   if (!SPEEDS.includes(prefs.speed)) prefs.speed = 1

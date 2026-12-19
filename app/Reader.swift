@@ -8,6 +8,7 @@ import WebKit
 final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKURLSchemeHandler {
     private(set) var webView: WKWebView!
     var onTitle: ((String) -> Void)?
+    var autoRead: String?                         // set by --read: start reading once the book is open (tests)
     private var ready = false
     private var queued: URL?
     private var books: [String: URL] = [:]
@@ -53,8 +54,12 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         let size = d.integer(forKey: "fontSize")
         webView.callAsyncJavaScript("return await window.mantraOpen(src, name, key, place, size)",
                                     arguments: ["src": src, "name": name, "key": url.path, "place": place, "size": size],
-                                    in: nil, in: .page) { r in
+                                    in: nil, in: .page) { [weak self] r in
             if case .failure(let e) = r { NSLog("[Reader] open failed: \(e)") }
+            if let self, let eng = self.autoRead {
+                self.autoRead = nil
+                self.webView.callAsyncJavaScript("window.mantraRead?.start(e)", arguments: ["e": eng], in: nil, in: .page, completionHandler: nil)
+            }
         }
         onTitle?(url.deletingPathExtension().lastPathComponent)
     }

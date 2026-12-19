@@ -39,7 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reader.onTitle = { [weak self] t in self?.window.title = t }
         reader.start()
         // a book given on the command line (open --args, tests)
-        let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
+        let all = CommandLine.arguments.dropFirst()
+        let args = all.filter { !$0.hasPrefix("-") }
+        // tests: --read starts reading aloud when the book is open; --engine=live|local picks the engine first
+        if all.contains("--read") {
+            reader.autoRead = all.first { $0.hasPrefix("--engine=") }.map { String($0.dropFirst(9)) } ?? ""
+        }
         for a in args { pending.append(URL(fileURLWithPath: a)) }
         pending.forEach { reader.open($0) }
         pending = []
