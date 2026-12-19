@@ -121,7 +121,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     func sentence(text: String, engine: String, voice: String, model: String, book: String) -> [String: Any] {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return ["ok": false, "error": "empty sentence"] }
-        let who = engine == "live" ? "live|\(Speech.voiceID)|\(Speech.models[0])" : "local|\(voice)|\(model)"
+        let who = engine == "live" ? "live|\(Speech.voiceID)|\(Speech.models[0])" : "local2|\(voice)|\(model)"
         let dir = cacheRoot.appendingPathComponent(String(hash(book).prefix(16)))
         let base = dir.appendingPathComponent(String(hash(who + "\n" + text).prefix(24)))
         let mp3 = base.appendingPathExtension("mp3"), js = base.appendingPathExtension("json")
@@ -192,7 +192,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
 
     /// The Voice Engine (:8837 /say): the clip and its word tokens {s, e, t, d}; d is the word's length there.
     private func local(_ text: String, voice: String, model: String) -> ((Data, [[String: Double]])?, String?) {
-        var body: [String: Any] = ["text": text, "engine": "clone", "model": model]
+        var body: [String: Any] = ["text": text, "engine": "clone", "model": model, "exact": true]   // v5 (R6): measured word times
         if !voice.isEmpty { body["voice"] = voice }
         var req = URLRequest(url: URL(string: Speech.engineURL + "/say")!, timeoutInterval: 300)
         req.httpMethod = "POST"

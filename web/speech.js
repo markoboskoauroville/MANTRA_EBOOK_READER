@@ -61,14 +61,21 @@ function build(doc) {
 }
 
 // the text the voice gets (soft hyphens out, line breaks as spaces) and a map from its characters back to the section's
+// v5 (R6): whitespace runs become ONE space, exactly as the Voice Engine does (' '.join(text.split())) before it counts
+// its word offsets: before, a line break with spaces around it shifted every later red word by a letter or more.
 function sentence(str, s, e) {
   let text = '', map = []
   for (let i = s; i < e; i++) {
     const c = str[i]
     if (c === '\u00AD') continue
-    text += /[\n\t\u00A0]/.test(c) ? ' ' : c
+    if (/\s/.test(c)) {
+      if (!text.length || text[text.length - 1] === ' ') continue
+      text += ' '; map.push(i); continue
+    }
+    text += c
     map.push(i)
   }
+  if (text.endsWith(' ')) { text = text.slice(0, -1); map.pop() }
   map.push(e)
   return { s, e, text, map }
 }
@@ -171,7 +178,7 @@ function make(i) {
   const key = prefs.engine + '|' + prefs.voice + '|' + prefs.model + '|' + i
   if (!st.made.has(key)) {
     const text = st.sents[i].text
-    const req = { type: 'sentence', text, engine: prefs.engine, voice: prefs.voice, model: prefs.model, book: getBook() }
+    const req = { type: 'sentence', text, engine: prefs.engine, voice: prefs.voice, model: prefs.model, book: getBook() }   // v5: text already squeezed
     // one at a time, in reading order: the local engine makes one clip at a time anyway
     const p = st.chain.catch(() => {}).then(async () => {
       const t0 = performance.now()
@@ -209,11 +216,26 @@ async function playAt(i) {
   light('mantra-sent', range(s.s, s.e))
   await follow(range(s.s, Math.min(s.e, s.s + 1)))
   place(s)
-  say(prefs.engine === 'local' ? 'preparing the local voice…' : '')
   const made = make(i)                          // this sentence first, then the ones after it
   ahead(i)
-  const r = await made
+  // v5 (R6): an honest clock while the voice is made, never a frozen line
+  const t0 = performance.now()
+  const wait = setInterval(() => {
+    if (my !== st.token) return
+    const secs = Math.round((performance.now() - t0) / 1000)
+    say(`making the ${prefs.engine === 'local' ? 'local' : 'Speechify'} voice… ${secs} s`)
+    // the local engine can be slow when the Mac is short of memory: offer the voice that is ready now
+    if (prefs.engine === 'local' && secs >= 4 && status.keys.count) {
+      const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = 'Read with LIVE now'
+      b.onclick = () => { setPref('engine', 'live'); playAt(st.idx) }
+      $('#rstatus').append(' ', b)
+    }
+  }, 1000)
+  let r
+  try { r = await made } finally { clearInterval(wait) }
   if (my !== st.token) return
+  const took = (performance.now() - t0) / 1000
+  if (took > 0.3) console.log(`[speech] sentence ${i} ready in ${took.toFixed(2)} s (${prefs.engine}${r?.cached ? ', cache' : ''})`)
   if (!r?.ok) return failed(r)
   say('')
   st.marks = (r.marks || []).map(m => ({ t: m.t, a: s.map[Math.min(m.s, s.map.length - 1)], b: s.map[Math.min(m.e, s.map.length - 1)] }))
