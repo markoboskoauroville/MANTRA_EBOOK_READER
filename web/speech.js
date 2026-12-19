@@ -188,9 +188,15 @@ function prepare() {
   const c = current()
   if (!c) return false
   if (c.doc !== st.doc) {
+    // v21 (R6 bug of p. 320): a new page forgets the old page's place AND its clip. Before, st.idx / st.loaded stayed, so
+    // Play "resumed" the old page's half-played clip while it lit the new page's sentence of the same number; the real
+    // start came only when that clip ended (Play -> sound 3.4-11 s, and a stop/restart when the old clip was already over)
+    const had = st.doc
     st.doc = c.doc; st.section = c.index
     st.built = build(c.doc); st.sents = st.built.sents
     st.made = new Map()
+    st.idx = 0; st.loaded = false; st.stepped = false; st.clipOf = null
+    if (had && audio.src) audio.removeAttribute('src')
   }
   return st.sents.length > 0
 }
@@ -288,11 +294,15 @@ async function playAt(i) {
     audio.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))
     audio.playbackRate = prefs.speed
   }
-  audio.onended = () => { if (st.idx === i && st.playing) playAt(i + 1) }
-  st.loaded = true
+  const doc = st.doc
+  audio.onended = () => { if (st.idx === i && st.doc === doc && st.playing && my === st.token) playAt(i + 1) }
+  st.loaded = true; st.clipOf = { doc, i }
   if (!st.playing) return                       // paused while it was being made: Space plays it
   try { await audio.play() } catch (e) { if (my === st.token) return failed({ error: 'The sound could not start: ' + e.message }) }
-  if (st.asked && st.p2s == null) { st.p2s = Math.round(performance.now() - st.asked); console.log(`[speech] Play -> sound ${st.p2s} ms`) }
+  if (st.asked && st.p2s == null) {
+    st.p2s = Math.round(performance.now() - st.asked); st.p2sFrom = r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made now'
+    console.log(`[speech] Play -> sound ${st.p2s} ms (${st.p2sFrom})`)
+  }
   tick(my)
 }
 
@@ -346,12 +356,17 @@ export function toggle() {
     st.playing = false; audio.pause(); paint(); return
   }
   if (!getView()) return say('Open a book first.')
-  st.asked = performance.now(); st.p2s = null           // v19 (R6): Play -> sound, measured here, given to the door
+  st.asked = performance.now(); st.p2s = null; st.p2sFrom = 'resume'           // v19 (R6): Play -> sound, measured here, given to the door
   if (prefs.engine === 'live' && !status.keys.count) return say('No Speechify key found. Choose the key file in Settings, or read with LOCAL.', true)
   st.playing = true; paint()
   if (!prepare()) { st.playing = false; paint(); return say('Nothing to read on this page.') }
   const s = st.sents[st.idx]
-  if (st.loaded && s && onPage(range(s.s, s.e))) { audio.play(); tick(st.token); return }   // go on where it paused
+  // go on where it paused: only the clip made for THIS sentence of THIS page (v21)
+  if (st.loaded && s && st.clipOf?.doc === st.doc && st.clipOf?.i === st.idx && onPage(range(s.s, s.e))) {
+    const my = st.token
+    audio.play().then(() => { if (st.p2s == null) st.p2s = Math.round(performance.now() - st.asked) }, () => playAt(st.idx))
+    tick(my); return
+  }
   playAt(st.stepped ? st.idx : firstOnPage())
 }
 
@@ -498,6 +513,6 @@ async function sample() {
 }
 
 // v9 (R9): for the API door (reader.js window.mantraDoor)
-export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, speed: prefs.speed, sentence: st.idx, play_to_sound_ms: st.p2s ?? null } }
+export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, speed: prefs.speed, sentence: st.idx, play_to_sound_ms: st.p2s ?? null, play_from: st.p2sFrom ?? null } }
 export function setEngine(e) { if (!['live', 'local', 'edge'].includes(e)) return false; setPref('engine', e); return true }
 export function setVoice(v) { if (!v) return false; setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', v); return true }
