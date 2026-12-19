@@ -177,6 +177,10 @@ function place(s) {
 }
 export const reading = () => st.playing || st.loaded
 
+// v22 (R6): the last 30 things the player did, with the reason of every stop, in the door's /state (events)
+const events = []
+const ev = (what, more = '') => { events.push(`${new Date().toISOString().slice(11, 23)} ${what} p${st.section + 1} s${st.idx}${more ? ' ' + more : ''}`); if (events.length > 30) events.shift() }
+
 // ---------- the player ----------
 function current() {
   const view = getView()
@@ -303,6 +307,7 @@ async function playAt(i) {
     st.p2s = Math.round(performance.now() - st.asked); st.p2sFrom = r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made now'
     console.log(`[speech] Play -> sound ${st.p2s} ms (${st.p2sFrom})`)
   }
+  ev('sound', `${r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made ' + took.toFixed(1) + ' s'}`)
   tick(my)
 }
 
@@ -329,6 +334,7 @@ async function nextSection(my) {
   if (my !== st.token) return
   const c = current()
   if (!c || c.index === before) return stop('The end of the book.')
+  ev('next page')
   st.doc = null
   if (!prepare()) return playAt(st.sents.length)       // an empty section (a picture): on to the next
   playAt(0)
@@ -336,12 +342,14 @@ async function nextSection(my) {
 
 let edgeNote = false
 function failed(r) {
+  ev('FAILED', r?.error || '')
   st.playing = false; paint()
   if (r?.allSpent) say('Every Speechify key is at its limit.', true)
   else say(r?.error || 'The voice did not answer.', false)
 }
 
-function stop(msg) {
+function stop(msg, why) {
+  ev('STOP', why || msg || '')
   st.token++
   st.playing = false
   audio.pause()
@@ -353,7 +361,7 @@ function stop(msg) {
 
 export function toggle() {
   if (st.playing) {                     // pause: the sentence band stays, softly; Space again goes on from here
-    st.playing = false; audio.pause(); paint(); return
+    ev('pause'); st.playing = false; audio.pause(); paint(); return
   }
   if (!getView()) return say('Open a book first.')
   st.asked = performance.now(); st.p2s = null; st.p2sFrom = 'resume'           // v19 (R6): Play -> sound, measured here, given to the door
@@ -362,6 +370,7 @@ export function toggle() {
   if (!prepare()) { st.playing = false; paint(); return say('Nothing to read on this page.') }
   const s = st.sents[st.idx]
   // go on where it paused: only the clip made for THIS sentence of THIS page (v21)
+  ev('play')
   if (st.loaded && s && st.clipOf?.doc === st.doc && st.clipOf?.i === st.idx && onPage(range(s.s, s.e))) {
     const my = st.token
     audio.play().then(() => { if (st.p2s == null) st.p2s = Math.round(performance.now() - st.asked) }, () => playAt(st.idx))
@@ -385,7 +394,7 @@ export function step(d) {
 
 // a new book, or the reader moved to another chapter by hand: reading stops
 export function reset() {
-  stop(); unlight(); st.doc = null; st.sents = []; st.idx = 0; st.loaded = false; st.stepped = false; st.made = new Map(); audio.removeAttribute('src')
+  stop('', 'a new book or view'); unlight(); st.doc = null; st.sents = []; st.idx = 0; st.loaded = false; st.stepped = false; st.made = new Map(); audio.removeAttribute('src')
 }
 // v18 (R6, strategy 19.12: "cache the first sentences of the page the moment a book or page opens (EDGE is free), so
 // Play starts at once"): half a second after the page settles, its first three sentences are made (EDGE only: LIVE costs
@@ -403,7 +412,7 @@ export function warm(tries = 8) {
   }, 500)
 }
 
-export function onLoad() { if (!st.turning && st.playing) stop() }
+export function onLoad() { if (!st.turning && st.playing) stop('', 'a page was loaded by hand') }
 
 // ---------- the controls ----------
 function say(text, offerLocal) {
@@ -513,6 +522,6 @@ async function sample() {
 }
 
 // v9 (R9): for the API door (reader.js window.mantraDoor)
-export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, speed: prefs.speed, sentence: st.idx, play_to_sound_ms: st.p2s ?? null, play_from: st.p2sFrom ?? null } }
+export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, speed: prefs.speed, sentence: st.idx, play_to_sound_ms: st.p2s ?? null, play_from: st.p2sFrom ?? null, events: events.slice(-30) } }
 export function setEngine(e) { if (!['live', 'local', 'edge'].includes(e)) return false; setPref('engine', e); return true }
 export function setVoice(v) { if (!v) return false; setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', v); return true }
