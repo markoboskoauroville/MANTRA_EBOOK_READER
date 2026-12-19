@@ -104,6 +104,9 @@ final class Door {
         case ("POST", "/pause"): pageCall("window.mantraDoor.pause()")
         case ("POST", "/next"): pageCall("window.mantraDoor.next()")
         case ("POST", "/prev"): pageCall("window.mantraDoor.prev()")
+        case ("POST", "/fullscreen"):   // v26: {on: true|false, ui: true|false}; on without ui = the page alone (Esc brings the UI back)
+            let on = (a["on"] as? Bool) ?? true, ui = (a["ui"] as? Bool) ?? true
+            pageCall("window.mantraDoor.fullscreen(\(on), \(ui))")
         case ("POST", "/goto"):
             let n = (a["page"] as? NSNumber)?.intValue ?? Int((a["page"] as? String) ?? "") ?? 0
             guard n > 0 else { return done(["ok": false, "message": "page (1-based) is required"]) }
@@ -130,7 +133,7 @@ final class Door {
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /state /devices; POST /open {path} /play /pause /next /prev /goto {page} /engine {live|local|edge} /voice {voice} /device {name} /strip {db, mute} /menu {name}"])
+            done(["ok": false, "message": "GET /state /devices; POST /open {path} /play /pause /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 

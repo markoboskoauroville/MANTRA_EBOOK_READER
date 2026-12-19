@@ -91,7 +91,7 @@ function keys(e) {
   if (e.key === ' ') { e.preventDefault(); readToggle() }               // v3: Space reads aloud / pauses
   else if (e.key === '[') readStep(-1)
   else if (e.key === ']') readStep(1)
-  else if (e.key === 'Escape') settings(false)
+  else if (e.key === 'Escape') { if (document.body.classList.contains('bare')) setBare(false); else settings(false) }   // v26: the bar back
   else if (['ArrowLeft', 'PageUp', 'h'].includes(e.key)) view?.goLeft()
   else if (['ArrowRight', 'PageDown', 'l'].includes(e.key)) { e.preventDefault(); view?.goRight() }
 }
@@ -123,7 +123,11 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   view.renderer.setStyles?.(bookCSS())
   view.addEventListener('relocate', relocate)
   if (native) view.addEventListener('external-link', e => { e.preventDefault(); post({ type: 'link', href: e.detail.href_ }) })
-  view.addEventListener('load', ({ detail: { doc } }) => { doc.addEventListener('keydown', keys); readOnLoad(); readWarm() })
+  view.addEventListener('load', ({ detail: { doc } }) => {
+    doc.addEventListener('keydown', keys)
+    doc.addEventListener('mousedown', pageDown); doc.addEventListener('click', pageClick); doc.addEventListener('dblclick', pageDouble)   // v26
+    readOnLoad(); readWarm()
+  })
   const title = lang(book.metadata?.title) || name || 'Untitled'
   const who = people(book.metadata?.author)
   $('#title').innerHTML = ''
@@ -258,16 +262,52 @@ initSpeech(() => view, () => voiceKey, savePlace).finally(() => post({ type: 're
 startOutStrip()
 
 // v9 (R9): the API door (app/Door.swift, 127.0.0.1:8974) works the reader through these, the same calls as the keys
+// ---------- v26 (Marko 19.12 18:13): a click on the page pauses / plays, a double click shows the page alone, full screen ----------
+// A click toggles only after the double-click time has passed with no second click (a double click never toggles twice);
+// a drag (a selection), a selection left on the page, a link, a control: no toggle.
+const DOUBLE_MS = () => window.mantraDoubleMs || 500          // the Mac's own double-click time, given by the app at start
+let clickTimer = 0, downAt = null
+const CONTROL = 'a,button,input,select,textarea,label,summary,[role=button],[contenteditable]'
+function pageDown(e) { downAt = { x: e.screenX, y: e.screenY } }
+function pageClick(e) {
+  if (e.button !== 0 || e.detail > 1 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  if (e.target?.closest?.(CONTROL)) return
+  if (downAt && Math.hypot(e.screenX - downAt.x, e.screenY - downAt.y) > 4) return       // a drag
+  if (e.target?.ownerDocument?.getSelection?.()?.toString().trim()) return                 // text selected
+  clearTimeout(clickTimer)
+  clickTimer = setTimeout(() => { if (view) readToggle() }, DOUBLE_MS())
+}
+function pageDouble(e) {
+  clearTimeout(clickTimer)
+  if (e.target?.closest?.(CONTROL)) return
+  e.target?.ownerDocument?.getSelection?.()?.removeAllRanges()                              // the word a double click selects
+  setBare(true)
+}
+let full = false
+// bare = the page alone: no top bar, no footer, no contents; the window goes full screen with it. Escape brings the UI back.
+function setBare(on) {
+  document.body.classList.toggle('bare', !!on)
+  if (on) setFull(true)
+}
+function setFull(on) { if (on !== full) post({ type: 'fullscreen', on: !!on }) }
+window.mantraFull = on => {                                     // the app: the window entered / left full screen
+  full = !!on
+  $('#fullLink').textContent = full ? 'Exit full screen' : 'Full screen'
+  if (!full) document.body.classList.remove('bare')
+}
+$('#fullLink').onclick = () => setFull(!full)
+
 window.mantraDoor = {
   state() {
     const loc = view?.lastLocation
     return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? -1) + 1,
-             pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, ...doorState() }
+             pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), ...doorState() }
   },
   play() { if (!doorState().playing) readToggle(); return true },
   pause() { if (doorState().playing) readToggle(); return true },
   next() { view?.next(); return !!view },
   prev() { view?.prev(); return !!view },
+  fullscreen(on, ui) { if (!on) { setBare(false); setFull(false) } else if (ui === false) setBare(true); else { setBare(false); setFull(true) } return true },
   goto(n) { if (!view) return false; view.goTo(Math.max(0, (n | 0) - 1)); return true },
   engine(e) { return setEngine(e) },
   voice(v) { return setVoice(v) },

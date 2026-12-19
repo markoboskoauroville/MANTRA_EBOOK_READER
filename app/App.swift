@@ -4,7 +4,7 @@
 // Built only by the GitHub workflow (build.sh), never on the Mac.
 import AppKit
 
-let VERSION = 25
+let VERSION = 26
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -39,6 +39,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         reader.onTitle = { [weak self] t in self?.window.title = t }
         reader.onDragBar = { [weak self] b in self?.window.takeBar(b) }   // v5: the top bar moves the window
+        // v26: full screen from the page (button, double click, door); the page is told when it changes by any path
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        reader.onFullScreen = { [weak self] on in
+            guard let w = self?.window, w.styleMask.contains(.fullScreen) != on else { return }
+            w.toggleFullScreen(nil)
+        }
+        for (n, on) in [(NSWindow.didEnterFullScreenNotification, true), (NSWindow.didExitFullScreenNotification, false)] {
+            NotificationCenter.default.addObserver(forName: n, object: window, queue: .main) { [weak self] _ in
+                self?.reader.js("window.mantraFull && window.mantraFull(\(on))")
+            }
+        }
         reader.start()
         Door.shared.reader = reader; Door.shared.start()   // v9 (R9): the API door, 127.0.0.1:8974
         // a book given on the command line (open --args, tests)
