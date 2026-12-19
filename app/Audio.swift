@@ -60,7 +60,9 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
     private let player = AVAudioPlayerNode()
     private let pitch = AVAudioUnitTimePitch()
     private let strip = AVAudioMixerNode()
-    private var file: AVAudioFile?
+    private var file: AVAudioPCMBuffer?                 // the clip, converted once to the chain's format
+    /// the one format of the whole chain: time/pitch refuses a mono 24 kHz mp3 (-10868), so every clip is converted to this
+    private let fmt = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
     private var token = 0
     private var startedAt: AVAudioFramePosition = 0
     private var level: Float = 0
@@ -76,9 +78,9 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
     override init() {
         super.init()
         engine.attach(player); engine.attach(pitch); engine.attach(strip)
-        engine.connect(player, to: pitch, format: nil)
-        engine.connect(pitch, to: strip, format: nil)
-        engine.connect(strip, to: engine.mainMixerNode, format: nil)
+        engine.connect(player, to: pitch, format: fmt)
+        engine.connect(pitch, to: strip, format: fmt)
+        engine.connect(strip, to: engine.mainMixerNode, format: fmt)
         pitch.rate = 1
         applyStrip()
         strip.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buf, _ in
@@ -144,18 +146,36 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
 
     // MARK: playing one clip
     var currentTime: Double {
-        guard let f = file, let nt = player.lastRenderTime, let pt = player.playerTime(forNodeTime: nt) else { return 0 }
-        return max(0, Double(startedAt + pt.sampleTime) / f.processingFormat.sampleRate)
+        guard file != nil, let nt = player.lastRenderTime, let pt = player.playerTime(forNodeTime: nt) else { return 0 }
+        return max(0, Double(startedAt + pt.sampleTime) / fmt.sampleRate)
     }
-    private func schedule(_ f: AVAudioFile, from t: Double) {
-        let sr = f.processingFormat.sampleRate
-        let start = AVAudioFramePosition(max(0, t) * sr)
+    /// the clip read and converted to the chain's format (stereo 48 kHz float)
+    private func load(_ url: URL) -> AVAudioPCMBuffer? {
+        guard let f = try? AVAudioFile(forReading: url), f.length > 0,
+              let src = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+              (try? f.read(into: src)) != nil, let conv = AVAudioConverter(from: f.processingFormat, to: fmt) else { return nil }
+        let cap = AVAudioFrameCount(Double(src.frameLength) * fmt.sampleRate / f.processingFormat.sampleRate) + 4096
+        guard let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: cap) else { return nil }
+        var given = false
+        var err: NSError?
+        conv.convert(to: out, error: &err) { _, st in
+            if given { st.pointee = .endOfStream; return nil }
+            given = true; st.pointee = .haveData; return src
+        }
+        return err == nil && out.frameLength > 0 ? out : nil
+    }
+    private func schedule(_ b: AVAudioPCMBuffer, from t: Double) {
+        let start = AVAudioFramePosition(max(0, t) * fmt.sampleRate)
         startedAt = start
-        let frames = AVAudioFrameCount(max(0, f.length - start))
         token += 1
         let my = token
-        guard frames > 0 else { return }
-        player.scheduleSegment(f, startingFrame: start, frameCount: frames, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+        let frames = AVAudioFrameCount(max(0, AVAudioFramePosition(b.frameLength) - start))
+        guard frames > 0, let part = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: frames) else { return }
+        part.frameLength = frames
+        for c in 0..<Int(fmt.channelCount) {
+            if let dst = part.floatChannelData?[c], let srcp = b.floatChannelData?[c] { dst.update(from: srcp + Int(start), count: Int(frames)) }
+        }
+        player.scheduleBuffer(part, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, my == self.token, self.playing else { return }
                 self.playing = false
@@ -164,11 +184,8 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
     func play(path p: String, rate: Float) -> String? {
-        guard let f = try? AVAudioFile(forReading: URL(fileURLWithPath: p)) else { return "the clip could not be opened" }
+        guard let f = load(URL(fileURLWithPath: p)) else { return "the clip could not be opened" }
         stopEngine()
-        // the player's connection takes the clip's own format, so its clock counts the clip's samples
-        engine.disconnectNodeOutput(player)
-        engine.connect(player, to: pitch, format: f.processingFormat)
         file = f; path = p
         pitch.rate = max(0.5, min(2, rate))
         schedule(f, from: 0)
