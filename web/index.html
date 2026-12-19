@@ -49,9 +49,9 @@
   .eng.off{opacity:.38}
   #rstatus{font:12px var(--mono);color:var(--mu);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #rstatus a{color:#33D17A;cursor:pointer}
-  #settings{position:fixed;inset:0;background:#0009;display:none;place-items:center;z-index:9}
+  #settings{position:fixed;inset:60px 0 0 0;background:#0009;display:none;place-items:center;z-index:9}
   #settings.show{display:grid}
-  #settings .mp-card{width:min(560px,92vw);padding:26px 30px;display:grid;gap:18px}
+  #settings .mp-card{width:min(560px,92vw);max-height:calc(100vh - 84px);overflow:auto;padding:26px 30px;display:grid;gap:18px;transform:none!important}
   #settings .row{display:grid;gap:7px}
   #settings .line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   #settings .v{font:13px var(--mono);color:var(--ink);word-break:break-all}
@@ -66,7 +66,10 @@
   #outWrap .fl-list{left:auto;right:0}
   .fl-list.show{display:block}
   .fl-list div{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 8px;font:12.5px var(--sans);color:var(--ink);white-space:nowrap;cursor:pointer}
-  .fl-list div b{width:12px;font-weight:400;color:#33D17A}
+  .fl-list div b{flex:none;width:12px;font-weight:400;color:#33D17A}
+  .fl-list::-webkit-scrollbar,#settings .mp-card::-webkit-scrollbar{width:6px}
+  .fl-list::-webkit-scrollbar-track,#settings .mp-card::-webkit-scrollbar-track{background:transparent}
+  .fl-list::-webkit-scrollbar-thumb,#settings .mp-card::-webkit-scrollbar-thumb{background:#ffffff26;border-radius:3px}
   .fl-list div:hover{background:#ffffff12}
   .fl-list hr{border:0;border-top:1px solid var(--ln);margin:4px 0}
   #settings .mp-btn{padding:7px 14px;font-size:13px}

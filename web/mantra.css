@@ -43,7 +43,7 @@ a{color:inherit;text-decoration:none}
 .mp-plate{display:grid;place-items:center;aspect-ratio:16/10;border-radius:var(--r-in);border:1px solid #2f2820;background:
   radial-gradient(120% 90% at 20% 0%,#e9853b2b,transparent 55%),radial-gradient(90% 90% at 100% 100%,#ffb56b14,transparent 60%),repeating-linear-gradient(135deg,#ffffff05 0 1px,transparent 1px 9px),var(--rs)}
 .mp-plate b{font-weight:200;font-size:54px;letter-spacing:.06em;color:var(--ac2)}
-.mp-bar{position:sticky;top:0;z-index:20;height:60px;display:flex;align-items:center;gap:18px;padding:0 28px;background:linear-gradient(#171411f2,#171411cc 70%,transparent)}  /* v14: no blur, no vibrancy (rule no-serif-no-glass) */
+.mp-bar{position:sticky;top:0;z-index:20;height:60px;display:flex;align-items:center;gap:18px;padding:0 28px;background:#171411}  /* v14: flat, solid: no blur, no vibrancy (rule no-serif-no-glass) */
 .mp-brand{font-size:13px;letter-spacing:.32em;text-transform:uppercase;color:var(--ac2);font-weight:600}
 
 /* old-fashioned links: text that is a link. No box, no pill. Underlined when the mouse is over it; the page you are on stays underlined. */
