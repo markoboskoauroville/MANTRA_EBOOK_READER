@@ -15,7 +15,7 @@ const median = a => { if (!a.length) return 0; const b = [...a].sort((x, y) => x
 const PAGE_NO = /^[\s\-–—.|•·()[\]]*([0-9]{1,4}|[ivxlcdm]{1,7})[\s\-–—.|•·()[\]]*$/i
 const norm = t => t.toLowerCase().replace(/[^\p{L}]+/gu, '')
 const topBand = (p, l) => l.y + l.h / 2 < p.h * 0.12
-const bottomBand = (p, l) => l.y + l.h / 2 > p.h * 0.9
+const bottomBand = (p, l) => l.y + l.h / 2 > p.h * 0.86          // v7: Trail Guide's footer sits at 0.89
 
 // the text at the top and the bottom of a page (to compare with its neighbours)
 function edges(p) {
@@ -85,11 +85,136 @@ export function order(lines, x0, x1, depth = 0) {
   return out
 }
 
+// ---------- v7 (R7, Trail Guide to the Body): pieces, blocks, labels, captions, XY order ----------
+// Marko, 19.12.2026: "Trail Guide Book ... is very challenging to be read ... check if it reads in logical order."
+// Found on its pages: (1) Vision joins a line of the left column and the line beside it in the right column into ONE line,
+// so no gutter was ever seen and the columns were read interleaved; (2) figure labels ("First rib (cut)") were read as text;
+// (3) a box under two columns was glued to the columns above it. Now: a line is cut where its words are far apart, the
+// pieces are stacked into blocks, small loose blocks without a sentence are labels (seen on the picture, not read),
+// "(0.27) ..." / "Figure 2.1 ..." blocks are captions ("Figure 0.27. ..."), and the blocks are read by an XY cut: a wide empty
+// band across the page first, then the gutter between columns, top to bottom inside each.
+const CAPTION = /^\(?\s*(?:fig(?:ure)?\.?\s*)?(\d{1,2}\.\d{1,3}[a-z]?)\)?\s*/i
+
+function pieces(lines, mh) {
+  const out = []
+  for (const l of lines) {
+    const ws = l.words || []
+    if (!ws.length) continue
+    let cur = [ws[0]]
+    const push = () => {
+      const x0 = Math.min(...cur.map(w => w.x)), y0 = Math.min(...cur.map(w => w.y))
+      const x1 = Math.max(...cur.map(w => w.x + w.w)), y1 = Math.max(...cur.map(w => w.y + w.h))
+      out.push({ t: cur.map(w => w.t).join(' '), x: x0, y: y0, w: x1 - x0, h: Math.max(l.h, y1 - y0) || l.h, words: cur })
+    }
+    for (let k = 1; k < ws.length; k++) {
+      const a = ws[k - 1], b = ws[k]
+      if (b.x - (a.x + a.w) > Math.max(mh * 1.15, l.h * 1.15)) { push(); cur = [b] } else cur.push(b)
+    }
+    push()
+  }
+  return out
+}
+
+function blocks(ps, mh) {
+  const sorted = [...ps].sort((a, b) => a.y - b.y || a.x - b.x)
+  const bs = []
+  for (const p of sorted) {
+    let best = null
+    for (const b of bs) {
+      const last = b.lines[b.lines.length - 1]
+      const gap = p.y - (last.y + last.h)
+      if (gap > mh * 0.95 || gap < -mh * 0.6) continue
+      const ov = Math.min(p.x + p.w, last.x + last.w) - Math.max(p.x, last.x)
+      if (ov < Math.min(p.w, last.w) * 0.3 && Math.abs(p.x - last.x) > mh * 1.5) continue
+      const big = h => h > mh * 1.35
+      if (big(p.h) !== big(last.h) && Math.max(p.h, last.h) / Math.min(p.h, last.h) > 1.3) continue   // a title never joins the text under it
+      if (!best || gap < best.gap) best = { b, gap }
+    }
+    if (best) best.b.lines.push(p); else bs.push({ lines: [p] })
+  }
+  for (const b of bs) {
+    b.x = Math.min(...b.lines.map(l => l.x)); b.y = Math.min(...b.lines.map(l => l.y))
+    b.x1 = Math.max(...b.lines.map(l => l.x + l.w)); b.y1 = Math.max(...b.lines.map(l => l.y + l.h))
+    const words = b.lines.reduce((n, l) => n + l.words.length, 0)
+    const text = b.lines.map(l => l.t).join(' ')
+    b.caption = CAPTION.test(b.lines[0].t) && /\d\.\d/.test(b.lines[0].t.slice(0, 12))
+    const heading = b.lines.length <= 2 && median(b.lines.map(l => l.h)) > mh * 1.25
+    b.heading = heading
+    b.text = !b.caption && !heading && (b.lines.length >= 2 && words >= 9)
+    b.label = !b.caption && !heading && ((words <= 8 && b.lines.length <= 3 && !/[.!?:;]["”’)]?$/.test(text.trim()))
+      || (words <= 3 && b.lines.length === 1))
+  }
+  // a short block right above or under real text in the same column is part of it (a list row, a subtitle), not a label;
+  // a label floats alone beside a picture
+  for (const b of bs) {
+    if (!b.label) continue
+    const w = b.x1 - b.x
+    b.label = !bs.some(t => (t.text || t.heading) && t !== b
+      && Math.min(b.x1, t.x1) - Math.max(b.x, t.x) >= w * 0.5
+      && Math.max(t.y - b.y1, b.y - t.y1) < mh * 2.5)
+  }
+  return bs
+}
+
+function bands(bs, mh) {
+  const ys = [...bs].sort((a, b) => a.y - b.y), out = []
+  let cur = [], reach = -1e9
+  for (const b of ys) {
+    if (cur.length && b.y - reach > mh * 2.2) { out.push(cur); cur = [] }
+    cur.push(b); reach = Math.max(reach, b.y1)
+  }
+  if (cur.length) out.push(cur)
+  return out
+}
+
+function xycut(bs, mh, depth = 0) {
+  if (bs.length <= 1 || depth > 12) return bs
+  const ys = [...bs].sort((a, b) => a.y - b.y)
+  // 1. a wide empty band across everything: top part first
+  let reach = ys[0].y1
+  for (let k = 1; k < ys.length; k++) {
+    if (ys[k].y - reach > mh * 2.2) return [...xycut(ys.slice(0, k), mh, depth + 1), ...xycut(ys.slice(k), mh, depth + 1)]
+    reach = Math.max(reach, ys[k].y1)
+  }
+  // 2. a gutter: an x where no block lies, with text on both sides; a block across it (a title) cuts the band
+  const xs = [...bs].sort((a, b) => a.x - b.x)
+  let right = xs[0].x1
+  for (let k = 1; k < xs.length; k++) {
+    if (xs[k].x - right > mh * 0.8) return [...xycut(xs.slice(0, k), mh, depth + 1), ...xycut(xs.slice(k), mh, depth + 1)]
+    right = Math.max(right, xs[k].x1)
+  }
+  // 3. a block that spans the others (a title over columns): it and what is above it first, then the rest
+  for (let k = 1; k < ys.length; k++) {
+    const above = ys.slice(0, k), below = ys.slice(k)
+    if (Math.max(...above.map(b => b.y1)) <= Math.min(...below.map(b => b.y)) + mh * 0.3)
+      return [...xycut(above, mh, depth + 1), ...xycut(below, mh, depth + 1)]
+  }
+  return ys
+}
+
+// the lines of a page in reading order; each line knows when it ends a block (end) and whether it begins a caption
+export function readingOrder(page, kept) {
+  const mh = median(kept.map(l => l.h)) || 20
+  const bs = blocks(pieces(kept, mh), mh)
+  // the page in wide bands first; in each band the text, and its captions after it (body text flows first)
+  const read = []
+  for (const band of bands(bs.filter(b => !b.label), mh)) {
+    const o = xycut(band, mh)
+    read.push(...o.filter(b => !b.caption), ...o.filter(b => b.caption))
+  }
+  const out = []
+  for (const b of read) {
+    b.lines.sort((a, c) => a.y - c.y || a.x - c.x)
+    b.lines.forEach((l, k) => out.push(Object.assign(l, { end: k === b.lines.length - 1, caption: b.caption && k === 0 })))
+  }
+  return { lines: out, labels: bs.filter(b => b.label), blocks: read }
+}
+
 // ---------- words, separators, paragraphs ----------
 // every word: { t (as printed), say (what the voice gets), x, y, w, h, line, sep }; sep follows the word: ' ', '' or '\n'
 export function layout(page, neighbours = []) {
   const { kept, dropped } = dropEdges(page, neighbours)
-  const lines = order(kept.filter(l => l.words?.length), 0, page.w)
+  const { lines, labels } = readingOrder(page, kept.filter(l => l.words?.length))   // v7: blocks, labels out, XY order
   const mh = median(lines.map(l => l.h)) || 20
   const words = []
   let prev = null
@@ -100,16 +225,20 @@ export function layout(page, neighbours = []) {
       const jumped = l.y + l.h / 2 < prev.y + prev.h / 2 - mh * 0.3 || l.x > prev.x + prev.w   // a new column or band
       const indent = l.x - prev.x > mh * 0.6 && /[.!?:"”’)]$/.test(last.say)
       const shortPrev = prev.w < l.w * 0.75                          // a heading, or the last line of a paragraph
-      if (jumped || gapY > mh * 0.8 || indent || shortPrev) last.sep = '\n'
+      if (prev.end || jumped || gapY > mh * 0.8 || indent || shortPrev) last.sep = '\n'
       else if (/[A-Za-z\u00C0-\u024F][-\u00AC\u00AD]$/.test(last.say) && /^\p{Ll}/u.test(l.words[0].t)) {
         last.say = last.say.slice(0, -1); last.sep = ''                                       // dra- / matically
       } else last.sep = ' '
     }
     l.words.forEach((w, k) => words.push({ t: w.t, say: w.t, x: w.x, y: w.y, w: w.w, h: w.h, line: li, sep: k < l.words.length - 1 ? ' ' : '\n' }))
+    if (l.caption) {                                  // v7: "(0.27) Anterior view" is said "Figure 0.27. Anterior view"
+      const f = words[words.length - l.words.length], m = CAPTION.exec(l.t)
+      if (f && m && f.t.includes(m[1])) f.say = 'Figure ' + m[1] + '.'
+    }
     prev = l
   })
   if (words.length) words[words.length - 1].sep = '\n'
-  return { words, dropped, lines: lines.length }
+  return { words, dropped, labels, lines: lines.length }
 }
 
 // ---------- the two views ----------
