@@ -22,6 +22,7 @@ jobs:
           test -f "build/$APP.app/Contents/Resources/web/index.html"
           test -f "build/$APP.app/Contents/Resources/web/foliate/view.js"
           test -f "build/$APP.app/Contents/Resources/web/foliate/mobi.js"
+          test -f "build/$APP.app/Contents/Resources/web/speech.js"
       - name: Pack
         run: cd build && ditto -c -k --keepParent "$APP.app" app.zip
       - name: Release (Latest)

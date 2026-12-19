@@ -30,6 +30,29 @@
   #bar i{position:absolute;left:0;top:0;bottom:0;background:var(--ac);border-radius:2px;width:0}
   #where{min-width:220px;text-align:right}
   .mp-link.k{font:600 12px var(--mono);letter-spacing:.16em}
+  /* v3: the read control (modules/read-button.md: a circle with a triangle, a square while reading) */
+  #read{flex:none;display:flex;align-items:center;gap:10px}
+  #readBtn{width:36px;height:36px;border-radius:50%;border:1.5px solid var(--ac);background:transparent;display:grid;place-items:center;cursor:pointer;padding:0;position:relative}
+  #readBtn::after{content:"";position:absolute;inset:-5px;border-radius:50%}
+  #readBtn i{width:0;height:0;border-left:12px solid var(--ac);border-top:7px solid transparent;border-bottom:7px solid transparent;margin-left:3px}
+  #readBtn.on i{width:11px;height:11px;border:0;background:var(--ac);margin:0;border-radius:2px}
+  #readBtn:hover{box-shadow:0 0 18px #e9853b55}
+  .rk{font:600 13px var(--mono);color:var(--mu);cursor:pointer;padding:4px 2px;user-select:none}
+  .rk:hover{color:var(--ac2)}
+  .eng{font:600 11px var(--mono);letter-spacing:.14em;padding:4px 9px;border-radius:999px;border:1px solid #ffffff55;color:#fff;cursor:pointer;user-select:none}
+  .eng.chosen{color:#33D17A;border-color:#33D17A}
+  .eng.off{opacity:.38}
+  #rstatus{font:12px var(--mono);color:var(--mu);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #rstatus a{color:#33D17A;cursor:pointer}
+  #settings{position:fixed;inset:0;background:#0009;display:none;place-items:center;z-index:9}
+  #settings.show{display:grid}
+  #settings .mp-card{width:min(560px,92vw);padding:26px 30px;display:grid;gap:18px}
+  #settings .row{display:grid;gap:7px}
+  #settings .line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  #settings .v{font:13px var(--mono);color:var(--ink);word-break:break-all}
+  #settings .q{font:12px var(--mono);color:var(--mu)}
+  #settings select{background:#1e1a16;color:var(--ink);border:1px solid var(--ln);border-radius:8px;padding:6px 8px;font:13px var(--sans)}
+  #settings .mp-btn{padding:7px 14px;font-size:13px}
 </style>
 </head>
 <body class="mp">
@@ -39,7 +62,8 @@
     <a class="mp-link" id="tocLink">Contents</a><span class="sep">·</span>
     <a class="mp-link" id="smaller">A−</a><span class="sep">·</span>
     <a class="mp-link" id="bigger">A+</a><span class="sep">·</span>
-    <a class="mp-link" id="openLink">Open</a>
+    <a class="mp-link" id="openLink">Open</a><span class="sep">·</span>
+    <a class="mp-link" id="settingsLink">Voice</a>
   </nav>
 </header>
 <main>
@@ -54,11 +78,44 @@
   </section>
 </main>
 <footer>
+  <div id="read">
+    <button id="readBtn" aria-label="read aloud" title="Read aloud (Space)"><i></i></button>
+    <a class="rk" id="prevSent" title="previous sentence ( [ )">⏮</a>
+    <a class="rk" id="nextSent" title="next sentence ( ] )">⏭</a>
+    <a class="rk" id="speedBtn" title="speed">1.0×</a>
+    <span class="eng" data-engine="live">LIVE</span>
+    <span class="eng" data-engine="local">LOCAL</span>
+    <span id="rstatus"></span>
+  </div>
   <a class="mp-link k" id="prev">‹ back</a>
   <div id="bar"><i></i></div>
   <a class="mp-link k" id="next">next ›</a>
   <span class="mp-label" id="where"></span>
 </footer>
+<div id="settings">
+  <div class="mp-card">
+    <div class="mp-eyebrow">The voice of the book</div>
+    <div class="row">
+      <div class="mp-label">Engine</div>
+      <div class="line"><span class="eng" data-engine="live">LIVE · Speechify Beatrice</span><span class="eng" data-engine="local">LOCAL · Voice Engine</span></div>
+    </div>
+    <div class="row">
+      <div class="mp-label">Speechify key file</div>
+      <div class="line"><span class="v" id="keyFile"></span><button class="mp-btn" id="chooseKey">Choose key file…</button></div>
+      <div class="q" id="keyLine"></div>
+    </div>
+    <div class="row">
+      <div class="mp-label">Local voice</div>
+      <div class="line"><select id="voiceSel"></select><span class="eng" data-model="pocket">FAST</span><span class="eng" data-model="qwen06">QUALITY</span></div>
+    </div>
+    <div class="row">
+      <div class="mp-label">Sentences already read (kept, never made twice)</div>
+      <div class="line"><span class="v" id="cachePath"></span></div>
+      <div class="line"><span class="q" id="cacheSize"></span><button class="mp-btn" id="showCache">Show</button><button class="mp-btn" id="clearCache">Clear</button></div>
+    </div>
+    <div class="line"><button class="mp-btn" id="closeSettings">Done</button></div>
+  </div>
+</div>
 <script type="module" src="reader.js"></script>
 </body>
 </html>

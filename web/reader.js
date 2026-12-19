@@ -3,6 +3,7 @@
 // {type:'open'} and {type:'place', key, cfi, fraction} back through webkit.messageHandlers.mantra.
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './foliate/view.js'
+import { initSpeech, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, settings } from './speech.js'
 
 const $ = s => document.querySelector(s)
 const native = window.webkit?.messageHandlers?.mantra
@@ -19,6 +20,7 @@ const bookCSS = () => `
   h1, h2, h3, h4, h5, h6, p, span, div, li, td, th, dt, dd, blockquote, em, strong, b, i, small, font { color: inherit !important; background-color: transparent !important; }
   img, svg { max-width: 100%; }
   pre { white-space: pre-wrap !important; }
+  ${highlightCSS}
   [align="left"] { text-align: left; } [align="right"] { text-align: right; } [align="center"] { text-align: center; }
 `
 
@@ -67,12 +69,18 @@ function relocate({ detail }) {
 
 function keys(e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return
-  if (['ArrowLeft', 'PageUp', 'h'].includes(e.key)) view?.goLeft()
-  else if (['ArrowRight', 'PageDown', ' ', 'l'].includes(e.key)) { e.preventDefault(); view?.goRight() }
+  if (e.target?.closest?.('select,input')) return
+  if (e.key === ' ') { e.preventDefault(); readToggle() }               // v3: Space reads aloud / pauses
+  else if (e.key === '[') readStep(-1)
+  else if (e.key === ']') readStep(1)
+  else if (e.key === 'Escape') settings(false)
+  else if (['ArrowLeft', 'PageUp', 'h'].includes(e.key)) view?.goLeft()
+  else if (['ArrowRight', 'PageDown', 'l'].includes(e.key)) { e.preventDefault(); view?.goRight() }
 }
 
 async function open(file, name, bookKey, lastCfi) {
   $('#err').textContent = ''
+  readReset()
   view?.remove()
   view = document.createElement('foliate-view')
   $('#page').append(view)
@@ -92,7 +100,7 @@ async function open(file, name, bookKey, lastCfi) {
   view.renderer.setStyles?.(bookCSS())
   view.addEventListener('relocate', relocate)
   if (native) view.addEventListener('external-link', e => { e.preventDefault(); post({ type: 'link', href: e.detail.href_ }) })
-  view.addEventListener('load', ({ detail: { doc } }) => doc.addEventListener('keydown', keys))
+  view.addEventListener('load', ({ detail: { doc } }) => { doc.addEventListener('keydown', keys); readOnLoad() })
   const title = lang(book.metadata?.title) || name || 'Untitled'
   const who = people(book.metadata?.author)
   $('#title').innerHTML = ''
@@ -136,4 +144,4 @@ document.addEventListener('keydown', keys)
 window.mantraFont = setFont
 const u = new URLSearchParams(location.search).get('url')
 if (u) open(u, decodeURIComponent(u.split('/').pop()), u)
-post({ type: 'ready' })
+initSpeech(() => view, () => key).finally(() => post({ type: 'ready' }))

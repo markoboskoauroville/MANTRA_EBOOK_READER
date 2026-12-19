@@ -1,6 +1,6 @@
 // Reader.swift: the web view that runs web/ (foliate-js), the mantra:// scheme that serves the page and the book's
 // bytes, and the bridge (window.mantraOpen in, webkit.messageHandlers.mantra out). The reading place is kept in
-// UserDefaults per file path ("place:<path>" = CFI).
+// UserDefaults per file path ("place:<path>" = CFI). The voice (v3) answers on webkit.messageHandlers.speech.
 import AppKit
 import UniformTypeIdentifiers
 import WebKit
@@ -12,6 +12,7 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
     private var queued: URL?
     private var books: [String: URL] = [:]
     private let d = UserDefaults.standard
+    let speech = Speech()                         // v3: the voice of the book (app/Speech.swift)
     static let kinds = ["epub", "mobi", "azw", "azw3", "prc", "fb2", "fbz", "cbz", "pdf"]
 
     override init() {
@@ -19,6 +20,8 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         let c = WKWebViewConfiguration()
         c.setURLSchemeHandler(self, forURLScheme: "mantra")
         c.userContentController.add(self, name: "mantra")
+        c.userContentController.addScriptMessageHandler(speech, contentWorld: .page, name: "speech")
+        c.mediaTypesRequiringUserActionForPlayback = []
         c.preferences.setValue(true, forKey: "developerExtrasEnabled")
         webView = WKWebView(frame: .zero, configuration: c)
         webView.navigationDelegate = self

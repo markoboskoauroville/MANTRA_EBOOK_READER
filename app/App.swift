@@ -1,9 +1,9 @@
-// Ebook Reader (Mantra): reads EPUB, MOBI, AZW3, FB2 and CBZ. The reading is done by foliate-js (MIT) in a web view;
+// Ebook Reader (Mantra): reads EPUB, MOBI, AZW3, FB2 and CBZ, and reads them aloud (v3: Speechify Beatrice or the local Voice Engine). The reading is done by foliate-js (MIT) in a web view;
 // this Swift shell is the window, the menu, the Open panel, Finder's "open with", and the reading place.
 // Built only by the GitHub workflow (build.sh), never on the Mac.
 import AppKit
 
-let VERSION = 2
+let VERSION = 3
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func bigger(_ s: Any?) { reader.font(+10) }
     @objc func smaller(_ s: Any?) { reader.font(-10) }
     @objc func contents(_ s: Any?) { reader.js("document.getElementById('tocLink').click()") }
+    @objc func readAloud(_ s: Any?) { reader.js("window.mantraRead?.toggle()") }
+    @objc func settings(_ s: Any?) { reader.js("window.mantraRead?.settings()") }
     @objc func checkUpdate(_ s: Any?) { Updater.checkAtStart(delay: 0, manual: true) }
 
     func buildMenu() {
@@ -69,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let appMenu = NSMenu()
         item(appMenu, "About \(APP_NAME)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "")
+        item(appMenu, "Settings…", #selector(settings(_:)), ",")
         item(appMenu, "Check for Updates…", #selector(checkUpdate(_:)), "")
         appMenu.addItem(.separator())
         item(appMenu, "Hide \(APP_NAME)", #selector(NSApplication.hide(_:)), "h")
@@ -83,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item(view, "Contents", #selector(contents(_:)), "t")
         item(view, "Bigger Text", #selector(bigger(_:)), "+")
         item(view, "Smaller Text", #selector(smaller(_:)), "-")
+        item(view, "Read Aloud / Pause", #selector(readAloud(_:)), "r")
         item(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
         for (t, m) in [("", appMenu), ("File", file), ("Edit", edit), ("View", view)] {
             let top = NSMenuItem(title: t, action: nil, keyEquivalent: "")

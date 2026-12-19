@@ -1,0 +1,347 @@
+// speech.js (v3): the book that reads to you. Two engines, chosen with the LIVE / LOCAL switch and remembered:
+//   live  = Speechify, Beatrice; local = a cloned voice of the Voice Engine on this Mac (127.0.0.1:8837), gwyneth by default.
+// The Swift side (app/Speech.swift) makes or finds each sentence (audio + word marks, cached per book); this page cuts the
+// section into sentences, plays them one after another, prepares the next ones ahead, and lights the text exactly like
+// MA Reader Web: the sentence a yellow band #ffd93b with dark ink, the word being said a red block #e23b4e with white ink,
+// whole words (CSS Custom Highlight API: no element is added, so the paginated layout never moves). The page turns by itself
+// to the word being read; foliate's relocate then saves the place.
+// Word timing (MANTRA_MANIFEST modules/word-timing.md): match by POSITION, never by text; never scale by the speed.
+
+const $ = s => document.querySelector(s)
+const native = window.webkit?.messageHandlers?.speech
+const ask = m => native ? native.postMessage(m) : Promise.resolve({ ok: false, error: 'Reading aloud works in the app.' })
+
+const BLOCKS = 'p,div,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,dd,dt,figcaption,pre,section,article,tr,caption,header,footer,aside'
+const SPEEDS = [0.8, 0.9, 1, 1.1, 1.2, 1.4, 1.6]
+const MAX = 900                                   // a sentence longer than this is read in parts, cut at a word
+
+let getView = () => null, getBook = () => ''
+let prefs = { engine: 'live', voice: 'gwyneth', model: 'pocket', speed: 1 }   // LOCAL = gwyneth (Marko, 19.12.2026)
+let st = { playing: false, sents: [], idx: 0, doc: null, section: -1, token: 0, made: new Map(), chain: Promise.resolve(),
+           marks: [], w: -1, raf: 0, turning: false, loaded: false, stepped: false }
+let status = { keys: { count: 0 }, engine: { up: false, voices: [] } }
+const audio = new Audio()
+audio.preservesPitch = true
+
+// ---------- the text of a section, cut into sentences, with a way back to the page (ranges) ----------
+function build(doc) {
+  const out = { str: '', nodes: [], sents: [] }
+  if (!doc?.body) return out
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
+    acceptNode: n => !n.nodeValue || !n.parentElement || n.parentElement.closest('script,style,noscript,rt,rp')
+      ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  })
+  let last = null, n
+  while ((n = walker.nextNode())) {
+    const b = n.parentElement.closest(BLOCKS) || doc.body
+    if (last && b !== last) out.str += '\n'
+    last = b
+    out.nodes.push({ node: n, start: out.str.length })
+    out.str += n.nodeValue
+  }
+  const lang = doc.documentElement.lang || 'en'
+  const seg = new Intl.Segmenter(lang, { granularity: 'sentence' })
+  for (const { segment, index } of seg.segment(out.str)) {
+    let s = index, e = index + segment.length
+    while (s < e && /\s/.test(out.str[s])) s++
+    while (e > s && /\s/.test(out.str[e - 1])) e--
+    if (e <= s || !/[\p{L}\p{N}]/u.test(out.str.slice(s, e))) continue
+    // a very long "sentence" (a list, a table run together) is read in parts, cut after a word
+    while (e - s > MAX) {
+      let cut = out.str.lastIndexOf(' ', s + MAX)
+      if (cut <= s) cut = s + MAX
+      out.sents.push(sentence(out.str, s, cut))
+      s = cut; while (s < e && /\s/.test(out.str[s])) s++
+    }
+    out.sents.push(sentence(out.str, s, e))
+  }
+  return out
+}
+
+// the text the voice gets (soft hyphens out, line breaks as spaces) and a map from its characters back to the section's
+function sentence(str, s, e) {
+  let text = '', map = []
+  for (let i = s; i < e; i++) {
+    const c = str[i]
+    if (c === '\u00AD') continue
+    text += /[\n\t\u00A0]/.test(c) ? ' ' : c
+    map.push(i)
+  }
+  map.push(e)
+  return { s, e, text, map }
+}
+
+function point(nodes, off, isEnd) {
+  let lo = 0, hi = nodes.length - 1
+  while (lo < hi) {                               // the last node starting at or before off (end: strictly before)
+    const mid = (lo + hi + 1) >> 1
+    if (isEnd ? nodes[mid].start < off : nodes[mid].start <= off) lo = mid; else hi = mid - 1
+  }
+  const { node, start } = nodes[lo]
+  return [node, Math.max(0, Math.min(node.nodeValue.length, off - start))]
+}
+
+function range(off0, off1) {
+  const r = st.doc.createRange()
+  r.setStart(...point(st.built.nodes, off0, false))
+  r.setEnd(...point(st.built.nodes, off1, true))
+  return r
+}
+
+// ---------- the highlight ----------
+function light(name, r) {
+  const w = st.doc?.defaultView
+  if (!w?.CSS?.highlights) return
+  if (r) w.CSS.highlights.set(name, new w.Highlight(r)); else w.CSS.highlights.delete(name)
+}
+function unlight() { light('mantra-sent'); light('mantra-word') }
+
+export const highlightCSS = `
+  ::highlight(mantra-sent) { background-color: #ffd93b; color: #10120a; }
+  ::highlight(mantra-word) { background-color: #e23b4e; color: #ffffff; }
+`
+
+// the page follows the word: when the word is not on the page shown, turn to it
+async function follow(r) {
+  const view = getView()
+  const loc = view?.lastLocation
+  if (!loc?.range || loc.range.startContainer.ownerDocument !== st.doc) return
+  let where = 0
+  try { where = loc.range.comparePoint(r.startContainer, r.startOffset) } catch { return }
+  if (where === 0) return
+  st.turning = true
+  try { await view.renderer.scrollToAnchor(r) } finally { st.turning = false }
+}
+
+function onPage(r) {
+  const loc = getView()?.lastLocation
+  if (!loc?.range || loc.range.startContainer.ownerDocument !== st.doc) return false
+  try { return loc.range.comparePoint(r.endContainer, r.endOffset) >= 0 && loc.range.comparePoint(r.startContainer, r.startOffset) <= 0 } catch { return false }
+}
+
+// ---------- the player ----------
+function current() {
+  const view = getView()
+  const c = view?.renderer?.getContents?.()?.[0]
+  return c ? { doc: c.doc, index: c.index } : null
+}
+
+function prepare() {
+  const c = current()
+  if (!c) return false
+  if (c.doc !== st.doc) {
+    st.doc = c.doc; st.section = c.index
+    st.built = build(c.doc); st.sents = st.built.sents
+    st.made = new Map()
+  }
+  return st.sents.length > 0
+}
+
+// the first sentence that is still on the page shown (not ended before it)
+function firstOnPage() {
+  const vis = getView()?.lastLocation?.range
+  if (!vis || vis.startContainer.ownerDocument !== st.doc) return 0
+  for (let i = 0; i < st.sents.length; i++) {
+    const s = st.sents[i], [n, o] = point(st.built.nodes, s.e, true)
+    try { if (vis.comparePoint(n, o) >= 0) return i } catch {}
+  }
+  return 0
+}
+
+function make(i) {
+  const key = prefs.engine + '|' + prefs.voice + '|' + prefs.model + '|' + i
+  if (!st.made.has(key)) {
+    const text = st.sents[i].text
+    const req = { type: 'sentence', text, engine: prefs.engine, voice: prefs.voice, model: prefs.model, book: getBook() }
+    // one at a time, in reading order: the local engine makes one clip at a time anyway
+    const p = st.chain.catch(() => {}).then(() => ask(req))
+    st.chain = p
+    st.made.set(key, p)
+  }
+  return st.made.get(key)
+}
+
+function ahead(i) {
+  const n = prefs.engine === 'local' ? 3 : 2
+  for (let k = 1; k <= n && i + k < st.sents.length; k++) make(i + k)
+}
+
+async function playAt(i) {
+  const my = ++st.token
+  audio.pause()
+  cancelAnimationFrame(st.raf)
+  if (i >= st.sents.length) return nextSection(my)
+  if (i < 0) i = 0
+  st.idx = i; st.loaded = false; st.stepped = false
+  const s = st.sents[i]
+  light('mantra-word')
+  light('mantra-sent', range(s.s, s.e))
+  await follow(range(s.s, Math.min(s.e, s.s + 1)))
+  say(prefs.engine === 'local' ? 'preparing the local voice…' : '')
+  ahead(i)
+  const r = await make(i)
+  if (my !== st.token) return
+  if (!r?.ok) return failed(r)
+  say('')
+  st.marks = (r.marks || []).map(m => ({ t: m.t, a: s.map[Math.min(m.s, s.map.length - 1)], b: s.map[Math.min(m.e, s.map.length - 1)] }))
+  st.w = -1
+  const bytes = Uint8Array.from(atob(r.audio), c => c.charCodeAt(0))
+  if (audio.src) URL.revokeObjectURL(audio.src)
+  audio.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }))
+  audio.playbackRate = prefs.speed
+  audio.onended = () => { if (st.idx === i && st.playing) playAt(i + 1) }
+  st.loaded = true
+  if (!st.playing) return                       // paused while it was being made: Space plays it
+  try { await audio.play() } catch (e) { if (my === st.token) return failed({ error: 'The sound could not start: ' + e.message }) }
+  tick(my)
+}
+
+// the word whose start the playhead has passed, by position (never by its letters)
+function tick(my) {
+  if (my !== st.token || !st.playing) return
+  const t = audio.currentTime
+  let w = st.w
+  while (w + 1 < st.marks.length && st.marks[w + 1].t <= t) w++
+  if (w !== st.w && w >= 0) {
+    st.w = w
+    const m = st.marks[w], r = range(m.a, m.b)
+    light('mantra-word', r)
+    follow(r)
+  }
+  st.raf = requestAnimationFrame(() => tick(my))
+}
+
+async function nextSection(my) {
+  const view = getView()
+  const before = st.section
+  st.turning = true
+  try { await view?.renderer?.nextSection?.() } finally { st.turning = false }
+  if (my !== st.token) return
+  const c = current()
+  if (!c || c.index === before) return stop('The end of the book.')
+  st.doc = null
+  if (!prepare()) return playAt(st.sents.length)       // an empty section (a picture): on to the next
+  playAt(0)
+}
+
+function failed(r) {
+  st.playing = false; paint()
+  if (r?.allSpent) say('Every Speechify key is at its limit.', true)
+  else say(r?.error || 'The voice did not answer.', false)
+}
+
+function stop(msg) {
+  st.token++
+  st.playing = false
+  audio.pause()
+  cancelAnimationFrame(st.raf)
+  light('mantra-word')
+  paint()
+  if (msg) say(msg)
+}
+
+export function toggle() {
+  if (st.playing) {                     // pause: the sentence band stays, softly; Space again goes on from here
+    st.playing = false; audio.pause(); paint(); return
+  }
+  if (!getView()) return say('Open a book first.')
+  if (prefs.engine === 'live' && !status.keys.count) return say('No Speechify key found. Choose the key file in Settings, or read with LOCAL.', true)
+  st.playing = true; paint()
+  if (!prepare()) { st.playing = false; paint(); return say('Nothing to read on this page.') }
+  const s = st.sents[st.idx]
+  if (st.loaded && s && onPage(range(s.s, s.e))) { audio.play(); tick(st.token); return }   // go on where it paused
+  playAt(st.stepped ? st.idx : firstOnPage())
+}
+
+export function step(d) {
+  if (!getView() || !prepare()) return
+  const i = Math.max(0, Math.min(st.sents.length - 1, st.idx + d))
+  if (st.playing) playAt(i)
+  else { st.idx = i; st.stepped = true; st.loaded = false; const s = st.sents[i]; light('mantra-word'); light('mantra-sent', range(s.s, s.e)); follow(range(s.s, s.s + 1)); audio.removeAttribute('src') }
+}
+
+// a new book, or the reader moved to another chapter by hand: reading stops
+export function reset() {
+  stop(); unlight(); st.doc = null; st.sents = []; st.idx = 0; st.loaded = false; st.stepped = false; st.made = new Map(); audio.removeAttribute('src')
+}
+export function onLoad() { if (!st.turning && st.playing) stop() }
+
+// ---------- the controls ----------
+function say(text, offerLocal) {
+  const el = $('#rstatus')
+  el.textContent = text || ''
+  if (offerLocal && prefs.engine === 'live') {
+    const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = 'Read with LOCAL'
+    b.onclick = () => { setPref('engine', 'local'); toggle() }
+    el.append(' ', b)
+  }
+}
+
+function paint() {
+  const b = $('#readBtn')
+  b.classList.toggle('on', st.playing)
+  b.setAttribute('aria-label', st.playing ? 'pause reading' : 'read aloud')
+  $('#speedBtn').textContent = prefs.speed.toFixed(1) + '×'
+  const noKey = !status.keys.count
+  for (const e of document.querySelectorAll('[data-engine]')) {
+    e.classList.toggle('chosen', e.dataset.engine === prefs.engine)
+    if (e.dataset.engine === 'live') { e.classList.toggle('off', noKey); e.title = noKey ? 'no Speechify key found' : 'Speechify, Beatrice' }
+    if (e.dataset.engine === 'local') { e.classList.toggle('off', !status.engine.up); e.title = status.engine.up ? 'Voice Engine on this Mac' : 'the Voice Engine is not running' }
+  }
+  // settings
+  const k = status.keys
+  $('#keyFile').textContent = k.file || 'no key file chosen'
+  $('#keyLine').textContent = k.count ? `${k.count} keys, key ${k.inUse} in use (…${k.last4})` + (k.left < k.count ? `, ${k.count - k.left} at the limit` : '')
+    : (k.file ? 'no Speechify key found in this file' : 'no Speechify key found')
+  const sel = $('#voiceSel')
+  const voices = status.engine.voices || []
+  sel.innerHTML = ''
+  for (const v of voices) sel.append(new Option(v, v, false, v === (prefs.voice || status.engine.current)))
+  if (!voices.length) sel.append(new Option('the Voice Engine is not running', ''))
+  for (const e of document.querySelectorAll('[data-model]')) e.classList.toggle('chosen', e.dataset.model === prefs.model)
+  $('#cachePath').textContent = status.cache || ''
+  $('#cacheSize').textContent = mb(status.cacheBytes || 0)
+}
+const mb = n => n < 1e6 ? Math.round(n / 1e3) + ' KB' : (n / 1e6).toFixed(1) + ' MB'
+
+function setPref(k, v) {
+  if (prefs[k] === v) return
+  const restart = st.playing && (k === 'engine' || k === 'voice' || k === 'model')
+  prefs[k] = v
+  ask({ type: 'setPrefs', prefs })
+  if (k === 'speed') audio.playbackRate = v
+  paint()
+  if (restart) playAt(st.idx)
+}
+
+async function refresh() {
+  const s = await ask({ type: 'status' })
+  if (s?.keys) status = s
+  paint()
+}
+
+export function settings(show = true) {
+  $('#settings').classList.toggle('show', show)
+  if (show) refresh()
+}
+
+export async function initSpeech(viewGetter, bookGetter) {
+  getView = viewGetter; getBook = bookGetter
+  $('#readBtn').onclick = toggle
+  $('#prevSent').onclick = () => step(-1)
+  $('#nextSent').onclick = () => step(1)
+  $('#speedBtn').onclick = () => setPref('speed', SPEEDS[(SPEEDS.indexOf(prefs.speed) + 1) % SPEEDS.length] ?? 1)
+  for (const e of document.querySelectorAll('[data-engine]')) e.onclick = () => setPref('engine', e.dataset.engine)
+  for (const e of document.querySelectorAll('[data-model]')) e.onclick = () => setPref('model', e.dataset.model)
+  $('#voiceSel').onchange = e => setPref('voice', e.target.value)
+  $('#chooseKey').onclick = async () => { const k = await ask({ type: 'chooseKeyFile' }); if (k) status.keys = k; paint() }
+  $('#clearCache').onclick = async () => { const s = await ask({ type: 'clearCache' }); if (s?.keys) status = s; paint() }
+  $('#showCache').onclick = () => ask({ type: 'showCache' })
+  $('#settingsLink').onclick = () => settings(true)
+  $('#closeSettings').onclick = () => settings(false)
+  window.mantraRead = { toggle, settings, step }
+  const p = await ask({ type: 'getPrefs' })
+  if (p?.prefs) prefs = { ...prefs, ...p.prefs }
+  if (!SPEEDS.includes(prefs.speed)) prefs.speed = 1
+  await refresh()
+}
