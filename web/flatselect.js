@@ -25,11 +25,16 @@ export function flatList(wrap, anchor) {
         d.onclick = e => { e.stopPropagation(); me.close(); pick(r.value) }
         return d
       }))
-      box.classList.remove('up'); box.classList.add('show'); anchor.classList.add('open')
-      // no room below (the end of the Settings card, the bottom of the window): it opens upward
-      const r = box.getBoundingClientRect(), a = anchor.getBoundingClientRect()
-      if (r.bottom > window.innerHeight - 8 && a.top > window.innerHeight - a.bottom) box.classList.add('up')
-      box.querySelector('div b:not(:empty)')?.parentElement.scrollIntoView({ block: 'nearest' })
+      box.classList.remove('up'); box.style.maxHeight = ''; box.classList.add('show'); anchor.classList.add('open')
+      // the room it has: inside the Settings card (which scrolls) or the window; below if it fits, else the larger side
+      const a = anchor.getBoundingClientRect(), c = anchor.closest('.mp-card')?.getBoundingClientRect()
+      const top = Math.max(0, c ? c.top : 0), bottom = Math.min(window.innerHeight, c ? c.bottom : window.innerHeight)
+      const below = bottom - a.bottom - 12, above = a.top - top - 12, need = box.scrollHeight
+      const up = need > below && above > below
+      if (up) box.classList.add('up')
+      box.style.maxHeight = Math.max(120, Math.min(window.innerHeight * 0.5, up ? above : below)) + 'px'
+      const on = box.querySelector('div b:not(:empty)')?.parentElement          // the chosen row in view, the card not moved
+      if (on) box.scrollTop = Math.max(0, on.offsetTop - box.clientHeight / 2)
     },
     close() { box.classList.remove('show'); anchor.classList.remove('open') },
     get shown() { return box.classList.contains('show') },
