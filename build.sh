@@ -17,7 +17,7 @@ doc() { # $1 name, $2 UTI list, $3 extensions
   printf '<key>CFBundleTypeExtensions</key><array>'; for e in $3; do printf '<string>%s</string>' "$e"; done; printf '</array>'
   printf '<key>LSItemContentTypes</key><array>'; for u in $2; do printf '<string>%s</string>' "$u"; done; printf '</array></dict>'
 }
-DOCS="$(doc 'EPUB book' 'org.idpf.epub-container' 'epub')$(doc 'Kindle book' 'community.auroville.ebookreader.mobi' 'mobi azw azw3 prc')$(doc 'FictionBook' 'community.auroville.ebookreader.fb2' 'fb2 fbz')$(doc 'Comic book' 'community.auroville.ebookreader.cbz' 'cbz')"
+DOCS="$(doc 'EPUB book' 'org.idpf.epub-container' 'epub')$(doc 'Kindle book' 'community.auroville.ebookreader.mobi' 'mobi azw azw3 prc')$(doc 'FictionBook' 'community.auroville.ebookreader.fb2' 'fb2 fbz')$(doc 'Comic book' 'community.auroville.ebookreader.cbz' 'cbz')$(doc 'PDF book' 'com.adobe.pdf' 'pdf')$(doc 'Scanned pages (zip)' 'public.zip-archive' 'zip')$(doc 'Scanned page' 'public.jpeg public.png public.tiff public.heic' 'jpg jpeg png tif tiff heic')$(doc 'Folder of scanned pages' 'public.folder' '')"
 imp() { printf '<dict><key>UTTypeIdentifier</key><string>%s</string><key>UTTypeDescription</key><string>%s</string><key>UTTypeConformsTo</key><array><string>public.data</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array>' "$1" "$2"; for e in $3; do printf '<string>%s</string>' "$e"; done; printf '</array></dict></dict>'; }
 UTIS="$(imp community.auroville.ebookreader.mobi 'Kindle book' 'mobi azw azw3 prc')$(imp community.auroville.ebookreader.fb2 'FictionBook' 'fb2 fbz')$(imp community.auroville.ebookreader.cbz 'Comic book' 'cbz')"
 cat > "$APP/Contents/Info.plist" <<PL

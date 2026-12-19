@@ -1,9 +1,10 @@
-// Ebook Reader (Mantra): reads EPUB, MOBI, AZW3, FB2 and CBZ, and reads them aloud (v3: Speechify Beatrice or the local Voice Engine). The reading is done by foliate-js (MIT) in a web view;
+// Ebook Reader (Mantra): reads EPUB, MOBI, AZW3, FB2 and CBZ, and reads them aloud (v3: Speechify Beatrice or the local Voice Engine);
+// v4: scanned books too (a PDF without text, a folder or zip of page pictures), recognised by the Mac's own OCR (app/Scan.swift). The reading is done by foliate-js (MIT) in a web view;
 // this Swift shell is the window, the menu, the Open panel, Finder's "open with", and the reading place.
 // Built only by the GitHub workflow (build.sh), never on the Mac.
 import AppKit
 
-let VERSION = 3
+let VERSION = 4
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main

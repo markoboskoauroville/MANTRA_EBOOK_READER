@@ -6,6 +6,8 @@
 // whole words (CSS Custom Highlight API: no element is added, so the paginated layout never moves). The page turns by itself
 // to the word being read; foliate's relocate then saves the place.
 // Word timing (MANTRA_MANIFEST modules/word-timing.md): match by POSITION, never by text; never scale by the speed.
+// v4: on a scanned page (scan.js, page view) the same ranges light boxes drawn over the picture instead (scanLight).
+import { scanLight } from './scan.js'
 
 const $ = s => document.querySelector(s)
 const native = window.webkit?.messageHandlers?.speech
@@ -90,11 +92,22 @@ function range(off0, off1) {
 
 // ---------- the highlight ----------
 function light(name, r) {
+  if (st.doc?.body?.classList.contains('scan') && scanLight(st.doc, name, r)) return
   const w = st.doc?.defaultView
   if (!w?.CSS?.highlights) return
   if (r) w.CSS.highlights.set(name, new w.Highlight(r)); else w.CSS.highlights.delete(name)
 }
 function unlight() { light('mantra-sent'); light('mantra-word') }
+
+// v3 leftover 1: WebKit left a dark box where the old sentence band was (same line as the new one). A new sentence repaints
+// the whole page: the body's background flips between two colours no eye can tell apart.
+let flip = false
+function repaint() {
+  const b = st.doc?.body
+  if (!b || b.classList.contains('scan')) return
+  flip = !flip
+  b.style.setProperty('background-color', flip ? '#1e1a17' : '#1e1a16', 'important')
+}
 
 export const highlightCSS = `
   ::highlight(mantra-sent) { background-color: #ffd93b; color: #10120a; }
@@ -160,15 +173,25 @@ function make(i) {
     const text = st.sents[i].text
     const req = { type: 'sentence', text, engine: prefs.engine, voice: prefs.voice, model: prefs.model, book: getBook() }
     // one at a time, in reading order: the local engine makes one clip at a time anyway
-    const p = st.chain.catch(() => {}).then(() => ask(req))
+    const p = st.chain.catch(() => {}).then(async () => {
+      const t0 = performance.now()
+      const r = await ask(req)
+      // v3 leftover 3: LOCAL slower than the voice (made in more than 70 % of the clip's length): make 6 ahead, not 3
+      if (r?.ok && !r.cached && req.engine === 'local') {
+        const dur = (r.marks?.length ? r.marks[r.marks.length - 1].t : 0) + 0.6
+        if ((performance.now() - t0) / 1000 > dur * 0.7) aheadLocal = 6
+      }
+      return r
+    })
     st.chain = p
     st.made.set(key, p)
   }
   return st.made.get(key)
 }
 
+let aheadLocal = 3
 function ahead(i) {
-  const n = prefs.engine === 'local' ? 3 : 2
+  const n = prefs.engine === 'local' ? aheadLocal : 2
   for (let k = 1; k <= n && i + k < st.sents.length; k++) make(i + k)
 }
 
@@ -181,6 +204,8 @@ async function playAt(i) {
   st.idx = i; st.loaded = false; st.stepped = false
   const s = st.sents[i]
   light('mantra-word')
+  light('mantra-sent')
+  repaint()
   light('mantra-sent', range(s.s, s.e))
   await follow(range(s.s, Math.min(s.e, s.s + 1)))
   place(s)

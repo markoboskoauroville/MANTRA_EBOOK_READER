@@ -1,6 +1,8 @@
 // Reader.swift: the web view that runs web/ (foliate-js), the mantra:// scheme that serves the page and the book's
 // bytes, and the bridge (window.mantraOpen in, webkit.messageHandlers.mantra out). The reading place is kept in
 // UserDefaults per file path ("place:<path>" = CFI). The voice (v3) answers on webkit.messageHandlers.speech.
+// v4: a scanned book (app/Scan.swift) opens through window.mantraOpenScan; its page pictures are mantra://scan/<token>/<i>.jpg
+// and its pages as recognised answer on webkit.messageHandlers.scan. Its place is "place:<path>|page" or "|text".
 import AppKit
 import UniformTypeIdentifiers
 import WebKit
@@ -14,7 +16,8 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
     private var books: [String: URL] = [:]
     private let d = UserDefaults.standard
     let speech = Speech()                         // v3: the voice of the book (app/Speech.swift)
-    static let kinds = ["epub", "mobi", "azw", "azw3", "prc", "fb2", "fbz", "cbz", "pdf"]
+    let scan = Scan()                             // v4: scanned books (app/Scan.swift)
+    static let kinds = ["epub", "mobi", "azw", "azw3", "prc", "fb2", "fbz", "cbz", "pdf", "zip"] + Scan.pictureKinds
 
     override init() {
         super.init()
@@ -22,12 +25,14 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         c.setURLSchemeHandler(self, forURLScheme: "mantra")
         c.userContentController.add(self, name: "mantra")
         c.userContentController.addScriptMessageHandler(speech, contentWorld: .page, name: "speech")
+        c.userContentController.addScriptMessageHandler(scan, contentWorld: .page, name: "scan")
         c.mediaTypesRequiringUserActionForPlayback = []
         c.preferences.setValue(true, forKey: "developerExtrasEnabled")
         webView = WKWebView(frame: .zero, configuration: c)
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
         webView.allowsMagnification = false
+        scan.webView = webView
     }
 
     func start() { webView.load(URLRequest(url: URL(string: "mantra://app/index.html")!)) }
@@ -35,7 +40,8 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
     // MARK: open
     func choose() {
         let p = NSOpenPanel()
-        p.allowedContentTypes = Reader.kinds.compactMap { UTType(filenameExtension: $0) }
+        p.allowedContentTypes = Reader.kinds.compactMap { UTType(filenameExtension: $0) } + [.folder]
+        p.canChooseDirectories = true            // v4: a folder of scanned page pictures is a book
         p.allowsMultipleSelection = false
         if let last = d.string(forKey: "lastFolder") { p.directoryURL = URL(fileURLWithPath: last) }
         guard p.runModal() == .OK, let u = p.url else { return }
@@ -47,21 +53,31 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         d.set(url.deletingLastPathComponent().path, forKey: "lastFolder")
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         let token = UUID().uuidString
-        books = [token: url]                      // one book at a time; the old bytes are let go
         let name = url.lastPathComponent
+        let size = d.integer(forKey: "fontSize")
+        onTitle?(url.deletingPathExtension().lastPathComponent)
+        // v4: a scanned PDF, a folder or zip of page pictures: recognised by the Mac's OCR, shown as the page itself
+        if Scan.isScan(url), let info = scan.open(url, token: token) {
+            books = [:]
+            run("return await window.mantraOpenScan(info, size)", ["info": info, "size": size])
+            return
+        }
+        scan.close()
+        books = [token: url]                      // one book at a time; the old bytes are let go
         let src = "mantra://book/\(token)/" + (name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "book")
         let place = d.string(forKey: "place:" + url.path) ?? ""
-        let size = d.integer(forKey: "fontSize")
-        webView.callAsyncJavaScript("return await window.mantraOpen(src, name, key, place, size)",
-                                    arguments: ["src": src, "name": name, "key": url.path, "place": place, "size": size],
-                                    in: nil, in: .page) { [weak self] r in
+        run("return await window.mantraOpen(src, name, key, place, size)",
+            ["src": src, "name": name, "key": url.path, "place": place, "size": size])
+    }
+
+    private func run(_ code: String, _ args: [String: Any]) {
+        webView.callAsyncJavaScript(code, arguments: args, in: nil, in: .page) { [weak self] r in
             if case .failure(let e) = r { NSLog("[Reader] open failed: \(e)") }
             if let self, let eng = self.autoRead {
                 self.autoRead = nil
                 self.webView.callAsyncJavaScript("window.mantraRead?.start(e)", arguments: ["e": eng], in: nil, in: .page, completionHandler: nil)
             }
         }
-        onTitle?(url.deletingPathExtension().lastPathComponent)
     }
 
     func font(_ step: Int) { js("window.mantraFont(\(step))") }
@@ -97,6 +113,14 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
     func webView(_ w: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, let host = url.host else { return fail(task) }
         var parts = url.pathComponents.filter { $0 != "/" }
+        if host == "scan", parts.count == 2 {           // v4: a scanned page's picture
+            guard let data = scan.jpeg(token: parts[0], name: parts[1]) else { return fail(task) }
+            let r = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                    headerFields: ["Content-Type": "image/jpeg", "Content-Length": String(data.count),
+                                                   "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"])!
+            task.didReceive(r); task.didReceive(data); task.didFinish()
+            return
+        }
         var file: URL?
         if host == "app", let web = Bundle.main.resourceURL?.appendingPathComponent("web") {
             let f = web.appendingPathComponent(parts.joined(separator: "/")).standardizedFileURL

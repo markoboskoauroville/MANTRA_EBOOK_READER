@@ -3,13 +3,14 @@
 // {type:'open'} and {type:'place', key, cfi, fraction} back through webkit.messageHandlers.mantra.
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './foliate/view.js'
+import { makeScanBook } from './scan.js'
 import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, settings } from './speech.js'
 
 const $ = s => document.querySelector(s)
 const native = window.webkit?.messageHandlers?.mantra
 const post = m => native?.postMessage(m)
 
-let view = null, key = '', fontSize = Number(localStorage.fontSize || 110), saveTimer = 0
+let view = null, key = '', voiceKey = '', fontSize = Number(localStorage.fontSize || 110), saveTimer = 0
 
 const bookCSS = () => `
   html { color-scheme: dark; }
@@ -23,6 +24,10 @@ const bookCSS = () => `
   ${highlightCSS}
   [align="left"] { text-align: left; } [align="right"] { text-align: right; } [align="center"] { text-align: center; }
 `
+
+// v4: a scanned book (app/Scan.swift recognises the pages, scan.js lays them out). scan = the open one, or null
+const scanAsk = m => window.webkit?.messageHandlers?.scan?.postMessage(m) ?? Promise.resolve(null)
+let scan = null
 
 const lang = x => !x ? '' : typeof x === 'string' ? x : x[Object.keys(x)[0]]
 const people = a => (Array.isArray(a) ? a : [a]).filter(Boolean)
@@ -57,7 +62,9 @@ function relocate({ detail }) {
   const { fraction = 0, tocItem, location, cfi } = detail
   $('#bar i').style.width = (fraction * 100).toFixed(2) + '%'
   const pct = Math.round(fraction * 100) + '%'
-  $('#where').textContent = (tocItem?.label ? tocItem.label.trim().slice(0, 40) + ' · ' : '') + pct
+  const label = tocItem?.label?.trim() ?? ''
+  $('#where').textContent = (label ? label + ' · ' : '') + pct
+  $('#where').title = label                  // v3 leftover 2: a long chapter ends in an ellipsis; the full name on hover
   for (const a of document.querySelectorAll('#toc a')) a.classList.toggle('here', a.dataset.href === tocItem?.href)
   clearTimeout(saveTimer)
   if (reading()) return                      // while reading aloud, the place is the sentence being read (speech.js)
@@ -81,8 +88,10 @@ function keys(e) {
   else if (['ArrowRight', 'PageDown', 'l'].includes(e.key)) { e.preventDefault(); view?.goRight() }
 }
 
-async function open(file, name, bookKey, lastCfi) {
+async function open(file, name, bookKey, lastCfi, startIndex) {
   $('#err').textContent = ''
+  if (!file?.sections) { scan = null; showScanNav() }
+  voiceKey = scan ? scan.key : (bookKey || name || '')
   readReset()
   view?.remove()
   view = document.createElement('foliate-view')
@@ -97,9 +106,11 @@ async function open(file, name, bookKey, lastCfi) {
   }
   $('#empty').style.display = 'none'
   const { book } = view
-  view.renderer.setAttribute('margin', '48px')
-  view.renderer.setAttribute('gap', '7%')
-  view.renderer.setAttribute('max-inline-size', '680px')
+  const picture = scan?.view === 'page'      // the scanned page itself: one page, as large as the window allows
+  view.renderer.setAttribute('margin', picture ? '14px' : '48px')
+  view.renderer.setAttribute('gap', picture ? '2%' : '7%')
+  view.renderer.setAttribute('max-inline-size', picture ? '2400px' : '680px')
+  view.renderer.setAttribute('max-column-count', picture ? '1' : '2')
   view.renderer.setStyles?.(bookCSS())
   view.addEventListener('relocate', relocate)
   if (native) view.addEventListener('external-link', e => { e.preventDefault(); post({ type: 'link', href: e.detail.href_ }) })
@@ -112,7 +123,72 @@ async function open(file, name, bookKey, lastCfi) {
   document.title = title
   buildToc(book)
   if (!lastCfi && !native) lastCfi = localStorage['place:' + key]
-  await view.init({ lastLocation: lastCfi || null, showTextStart: !lastCfi })
+  await view.init({ lastLocation: lastCfi || startIndex || null, showTextStart: !lastCfi && !startIndex })
+}
+
+// ---------- v4: scanned books ----------
+// info from the app: { token, name, key, count, base, view ('page'|'text'), lang, langs, unsupported, place }
+const blobs = []
+async function openScan(info) {
+  const pages = new Map()
+  const keep = (i, p) => { if (p) pages.set(i, p); return p ?? null }
+  const getPage = async i => pages.get(i) ?? keep(i, (await scanAsk({ type: 'page', i }))?.page)
+  const peek = async i => pages.get(i) ?? keep(i, (await scanAsk({ type: 'peek', i }))?.page)
+  const image = async i => {
+    const u = URL.createObjectURL(await (await fetch(info.base + i + '.jpg')).blob())
+    blobs.push(u); while (blobs.length > 12) URL.revokeObjectURL(blobs.shift())
+    return u
+  }
+  scan = { ...info }
+  showScanNav()
+  const book = makeScanBook({ count: info.count, title: info.name.replace(/\.[^.]+$/, ''), lang: info.lang === 'auto' ? 'en' : info.lang.split('-')[0],
+                              view: info.view, getPage, peek, image })
+  const at = info.index ?? null
+  await open(book, info.name, info.key + '|' + info.view, at == null ? info.place : '', at ?? undefined)
+}
+
+function showScanNav() {
+  $('#scanNav').hidden = !scan
+  for (const e of document.querySelectorAll('[data-view]')) e.classList.toggle('chosen', e.dataset.view === scan?.view)
+  $('#ocrRow').hidden = !scan
+  if (!scan) return
+  const sel = $('#ocrLang')
+  sel.innerHTML = ''
+  sel.append(new Option('Automatic (the Mac finds the language)', 'auto', false, scan.lang === 'auto'))
+  for (const l of scan.langs || []) sel.append(new Option(l, l, false, l === scan.lang))
+  for (const l of scan.unsupported || []) sel.append(new Option(l + ' (not recognised)', 'x:' + l))
+  $('#ocrNote').textContent = ''
+}
+
+async function switchView(v) {
+  if (!scan || scan.view === v) return
+  const index = view?.renderer?.getContents?.()?.[0]?.index ?? 0
+  const r = await scanAsk({ type: 'view', view: v })
+  await openScan({ ...scan, view: v, index, place: r?.place })
+}
+
+async function setOcrLang(l) {
+  if (!scan) return
+  if (l.startsWith('x:')) {
+    $('#ocrNote').textContent = `${l.slice(2)}: this language is not recognised by the Mac's OCR. The book stays on Automatic.`
+    $('#ocrLang').value = scan.lang
+    return
+  }
+  const index = view?.renderer?.getContents?.()?.[0]?.index ?? 0
+  const r = await scanAsk({ type: 'setLang', lang: l })
+  if (r?.info) await openScan({ ...r.info, index })
+}
+
+// the app reports the background OCR: "recognised 37 of 412 pages", gone a moment after the last one
+let ocrTimer = 0
+window.mantraScanProgress = (done, total) => {
+  clearTimeout(ocrTimer)
+  $('#ocr').textContent = scan ? `recognised ${done} of ${total} pages` : ''
+  if (done >= total) ocrTimer = setTimeout(() => { $('#ocr').textContent = '' }, 4000)
+}
+window.mantraOpenScan = (info, size) => {
+  if (size) fontSize = size
+  return openScan(info)
 }
 
 function setFont(d) {
@@ -135,6 +211,8 @@ function askOpen() {
   inp.click()
 }
 
+for (const e of document.querySelectorAll('[data-view]')) e.onclick = () => switchView(e.dataset.view)
+$('#ocrLang').onchange = e => setOcrLang(e.target.value)
 $('#openBtn').onclick = askOpen
 $('#openLink').onclick = askOpen
 $('#tocLink').onclick = () => { $('#toc').classList.toggle('show'); $('#tocLink').classList.toggle('here') }
@@ -147,4 +225,4 @@ document.addEventListener('keydown', keys)
 window.mantraFont = setFont
 const u = new URLSearchParams(location.search).get('url')
 if (u) open(u, decodeURIComponent(u.split('/').pop()), u)
-initSpeech(() => view, () => key, savePlace).finally(() => post({ type: 'ready' }))
+initSpeech(() => view, () => voiceKey, savePlace).finally(() => post({ type: 'ready' }))

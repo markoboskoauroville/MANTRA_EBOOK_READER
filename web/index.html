@@ -28,7 +28,10 @@
   footer{flex:none;display:flex;align-items:center;gap:16px;padding:0 28px 16px}
   #bar{flex:1;height:2px;background:var(--ln);border-radius:2px;position:relative;cursor:pointer}
   #bar i{position:absolute;left:0;top:0;bottom:0;background:var(--ac);border-radius:2px;width:0}
-  #where{min-width:220px;text-align:right}
+  #where{flex:0 1 auto;min-width:90px;max-width:300px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #ocr{flex:none;font:11px var(--mono);color:var(--mu);white-space:nowrap}
+  #scanNav{display:inline-flex;gap:8px;align-items:center;margin-right:10px}
+  #scanNav[hidden],#ocrRow[hidden]{display:none}
   .mp-link.k{font:600 12px var(--mono);letter-spacing:.16em}
   /* v3: the read control (modules/read-button.md: a circle with a triangle, a square while reading) */
   #read{flex:none;display:flex;align-items:center;gap:10px}
@@ -59,6 +62,7 @@
 <header class="mp-bar">
   <div id="title" class="mp-brand">Ebook Reader</div>
   <nav class="mp-links">
+    <span id="scanNav" hidden><span class="eng" data-view="page" title="the scanned page">PAGE</span><span class="eng" data-view="text" title="the recognised text">TEXT</span></span>
     <a class="mp-link" id="tocLink">Contents</a><span class="sep">·</span>
     <a class="mp-link" id="smaller">A−</a><span class="sep">·</span>
     <a class="mp-link" id="bigger">A+</a><span class="sep">·</span>
@@ -70,7 +74,7 @@
   <nav id="toc" class="mp-card"></nav>
   <section id="page" class="mp-card">
     <div id="empty">
-      <div class="mp-eyebrow">EPUB · MOBI · AZW3 · FB2 · CBZ</div>
+      <div class="mp-eyebrow">EPUB · MOBI · AZW3 · FB2 · CBZ · SCANNED PDF · PAGE PICTURES</div>
       <div class="mp-h1">Open a <span class="mp-copper">book</span></div>
       <button class="mp-btn" id="openBtn">Open a book</button>
       <div id="err"></div>
@@ -91,6 +95,7 @@
   <div id="bar"><i></i></div>
   <a class="mp-link k" id="next">next ›</a>
   <span class="mp-label" id="where"></span>
+  <span id="ocr"></span>
 </footer>
 <div id="settings">
   <div class="mp-card">
@@ -107,6 +112,11 @@
     <div class="row">
       <div class="mp-label">Local voice</div>
       <div class="line"><select id="voiceSel"></select><span class="eng" data-model="pocket">FAST</span><span class="eng" data-model="qwen06">QUALITY</span></div>
+    </div>
+    <div class="row" id="ocrRow" hidden>
+      <div class="mp-label">Scanned book · language of the text (the Mac's OCR)</div>
+      <div class="line"><select id="ocrLang"></select></div>
+      <div class="q" id="ocrNote"></div>
     </div>
     <div class="row">
       <div class="mp-label">Sentences already read (kept, never made twice)</div>
