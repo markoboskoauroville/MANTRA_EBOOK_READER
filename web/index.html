@@ -63,10 +63,11 @@
   /* v12 (R10, Marko 19.12.2026: "Remove the glass. Let it look like in AAM"): AAM's DefaultOutMenu, flat: a speaker and the
      device's name, no bezel, no arrow, a hairline meter under the name; the list a flat dark panel with a checkmark */
   #outWrap{position:relative;display:inline-flex}
-  #outDev{display:inline-flex;align-items:center;gap:6px;max-width:170px;background:none;border:0;padding:2px 0 5px;color:#fff;font:600 11px var(--sans);letter-spacing:0;cursor:pointer;position:relative}
+  #outDev{display:inline-flex;align-items:center;gap:6px;max-width:190px;background:none;border:0;padding:2px 0 5px;color:var(--ac2);font:500 13px var(--sans);letter-spacing:0;cursor:pointer;position:relative}
+  #outDev .chev{font-size:10px;margin-left:2px;opacity:.9}
   #outDev svg{flex:none;width:13px;height:13px;fill:currentColor}
   #outDev span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #outDev:hover,#outDev.open{color:var(--ac2)}
+  #outDev:hover,#outDev.open{color:#fff}
   #outDev .hair{position:absolute;left:19px;right:0;bottom:0;height:2px;background:#ffffff14;border-radius:1px;overflow:hidden}
   #outDev .hair i{display:block;height:100%;width:0;background:#33D17A}
   #outList{position:absolute;top:calc(100% + 6px);right:0;min-width:200px;max-height:60vh;overflow:auto;background:#1e1a16;border:1px solid var(--ln);border-radius:6px;padding:4px 0;z-index:50;display:none}
@@ -97,7 +98,7 @@
     <a class="mp-link" id="settingsLink">Voice</a>
     <span class="sep">·</span>
     <span id="outStrip" hidden title="Where the voice plays (AAM strip: device, volume, mute, meter)">
-      <span id="outWrap"><button id="outDev" title="Sound out"><svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10L5 10H2z"/><path d="M11 5.2a4 4 0 0 1 0 5.6l-.8-.8a2.9 2.9 0 0 0 0-4z"/><path d="M12.6 3.6a6.3 6.3 0 0 1 0 8.8l-.8-.8a5.2 5.2 0 0 0 0-7.2z"/></svg><span id="outName">Mac default</span><i class="hair"><i id="outHair"></i></i></button><div id="outList" data-no-drag></div></span><input id="outDb" type="range" min="-60" max="6" step="1" title="volume, dB (double click = 0 dB)"><span id="outDbText"></span><button id="outMute" title="mute">M</button><span id="outMeter"><i></i></span>
+      <span id="outWrap"><button id="outDev" title="Sound out"><svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10L5 10H2z"/><path d="M11 5.2a4 4 0 0 1 0 5.6l-.8-.8a2.9 2.9 0 0 0 0-4z"/><path d="M12.6 3.6a6.3 6.3 0 0 1 0 8.8l-.8-.8a5.2 5.2 0 0 0 0-7.2z"/></svg><span id="outName">Mac default</span><span class="chev">⌄</span><i class="hair"><i id="outHair"></i></i></button><div id="outList" data-no-drag></div></span><input id="outDb" type="range" min="-60" max="6" step="1" title="volume, dB (double click = 0 dB)"><span id="outDbText"></span><button id="outMute" title="mute">M</button><span id="outMeter"><i></i></span>
     </span>
   </nav>
 </header>
