@@ -292,6 +292,7 @@ async function playAt(i) {
   st.loaded = true
   if (!st.playing) return                       // paused while it was being made: Space plays it
   try { await audio.play() } catch (e) { if (my === st.token) return failed({ error: 'The sound could not start: ' + e.message }) }
+  if (st.asked && st.p2s == null) { st.p2s = Math.round(performance.now() - st.asked); console.log(`[speech] Play -> sound ${st.p2s} ms`) }
   tick(my)
 }
 
@@ -345,6 +346,7 @@ export function toggle() {
     st.playing = false; audio.pause(); paint(); return
   }
   if (!getView()) return say('Open a book first.')
+  st.asked = performance.now(); st.p2s = null           // v19 (R6): Play -> sound, measured here, given to the door
   if (prefs.engine === 'live' && !status.keys.count) return say('No Speechify key found. Choose the key file in Settings, or read with LOCAL.', true)
   st.playing = true; paint()
   if (!prepare()) { st.playing = false; paint(); return say('Nothing to read on this page.') }
@@ -494,6 +496,6 @@ async function sample() {
 }
 
 // v9 (R9): for the API door (reader.js window.mantraDoor)
-export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, speed: prefs.speed, sentence: st.idx } }
+export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, speed: prefs.speed, sentence: st.idx, play_to_sound_ms: st.p2s ?? null } }
 export function setEngine(e) { if (!['live', 'local', 'edge'].includes(e)) return false; setPref('engine', e); return true }
 export function setVoice(v) { if (!v) return false; setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', v); return true }
