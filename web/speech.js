@@ -376,11 +376,13 @@ export function reset() {
 // Play starts at once"): half a second after the page settles, its first three sentences are made (EDGE only: LIVE costs
 // credit, LOCAL would load a Mac that is short of memory). They land in the app's cache; Play then finds them ready.
 let warmTimer = 0
-export function warm() {
+// v20: also on the new section's load (relocate can come while the old page is still the one shown), and again a
+// second later while the page has no sentences yet (a scanned page still being laid out)
+export function warm(tries = 8) {
   clearTimeout(warmTimer)
   warmTimer = setTimeout(() => {
     if (st.playing || prefs.engine !== 'edge' || !native || !getView()) return
-    if (!prepare()) return
+    if (!prepare()) { if (tries > 0) warm(tries - 1); return }
     const i = firstOnPage()
     for (let k = 0; k < 3 && i + k < st.sents.length; k++) make(i + k)
   }, 500)

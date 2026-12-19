@@ -121,7 +121,7 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   view.renderer.setStyles?.(bookCSS())
   view.addEventListener('relocate', relocate)
   if (native) view.addEventListener('external-link', e => { e.preventDefault(); post({ type: 'link', href: e.detail.href_ }) })
-  view.addEventListener('load', ({ detail: { doc } }) => { doc.addEventListener('keydown', keys); readOnLoad() })
+  view.addEventListener('load', ({ detail: { doc } }) => { doc.addEventListener('keydown', keys); readOnLoad(); readWarm() })
   const title = lang(book.metadata?.title) || name || 'Untitled'
   const who = people(book.metadata?.author)
   $('#title').innerHTML = ''
