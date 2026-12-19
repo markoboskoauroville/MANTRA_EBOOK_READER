@@ -244,6 +244,28 @@ let aheadLocal = 3
 function ahead(i) {
   const n = prefs.engine === 'local' ? aheadLocal : prefs.engine === 'edge' ? 4 : 2
   for (let k = 1; k <= n && i + k < st.sents.length; k++) make(i + k)
+  if (i + n >= st.sents.length - 1) warmNext()
+}
+
+// v23 (R6): the next page's first sentences are made while this page is still read (a page turn was 0.2-0.9 s of silence:
+// its second sentence was made only after the turn). The next section's text comes from its own document (same HTML as
+// the one foliate will show, so the same sentences); the app's cache is keyed by the text, so they are found at the turn.
+// EDGE and LIVE only: LOCAL makes one clip at a time and is already behind.
+let nextWarmed = ''
+async function warmNext() {
+  const sections = getView()?.book?.sections
+  if (!sections || prefs.engine === 'local' || !native) return
+  let k = st.section + 1
+  while (k < sections.length && sections[k]?.linear === 'no') k++
+  const key = getBook() + '|' + prefs.engine + '|' + voiceOf(prefs.engine) + '|' + k
+  if (k >= sections.length || nextWarmed === key || !sections[k]?.createDocument) return
+  nextWarmed = key
+  try {
+    const sents = build(await sections[k].createDocument()).sents
+    for (const x of sents.slice(0, 3))
+      ask({ type: 'sentence', text: x.text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, book: getBook() })
+    ev('next page pre-made', `${Math.min(3, sents.length)} sentences of p${k + 1}`)
+  } catch (e) { ev('next page not pre-made', e.message || '') }
 }
 
 async function playAt(i) {

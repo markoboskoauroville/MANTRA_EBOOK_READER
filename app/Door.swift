@@ -2,7 +2,7 @@
 // JSON over HTTP on 127.0.0.1, port claimed as "ebook-reader" in ~/.config/mantra-ports.json (usually 8974; written also to
 // ~/.mantra/ebookreader_api.json). The same calls as the keys and the top bar; the server is copied from Teleprompter's
 // app/Api.swift (NWListener), the port from its Ports.swift.
-//   GET  /state                 book, page, pages, playing, engine, voice, speed, sentence, device, db, mute, version
+//   GET  /state                 book, page, pages, playing (reading), sounding (a clip audible), events, engine, voice, speed, sentence, device, db, mute, version
 //   GET  /devices               the output devices (name, uid, default)
 //   POST /open {path}           a book (any kind the reader opens)
 //   POST /play, /pause, /next, /prev (a page), /goto {page} (1-based)
@@ -82,7 +82,10 @@ final class Door {
         func withState(_ extra: [String: Any] = [:]) {
             page("window.mantraDoor ? window.mantraDoor.state() : null") { s in
                 var out = (s as? [String: Any]) ?? ["open": false]
-                for (k, v) in au.state where k != "t" { out[k] = v }
+                // v23: "playing" is the reader's (reading or not); the native player's own flag is "sounding" (a clip
+                // audible now), false for a moment between two sentences. Before, it overwrote "playing" and every
+                // gap between clips looked like the reading had stopped (the "stop" seen on p. 320)
+                for (k, v) in au.state where k != "t" { out[k == "playing" ? "sounding" : k] = v }
                 out["version"] = VERSION; out["ok"] = extra["ok"] ?? true
                 for (k, v) in extra { out[k] = v }
                 done(out)
