@@ -39,11 +39,10 @@ export async function startOutStrip() {
   $('#outDb').oninput = async e => paint((await native.postMessage({ type: 'strip', db: +e.target.value })).state)
   $('#outDb').ondblclick = async () => paint((await native.postMessage({ type: 'strip', db: 0 })).state)
   $('#outMute').onclick = async () => paint((await native.postMessage({ type: 'strip', mute: !$('#outMute').classList.contains('on') })).state)
-  const bar = $('#outMeter i')
+  // v25 (Marko 18:10: "second VU meter should go out"): ONE meter, AAM's hairline under the device name; the vertical bar is gone
   window.addEventListener('mantra-level', e => {
     const db = 20 * Math.log10(Math.max(1e-6, e.detail))
     const pc = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%'
-    bar.style.height = pc
     $('#outHair').style.width = pc                                  // AAM's hairline under the device name
   })
   window.mantraOutRefresh = fill                                   // the API door's /device repaints through this

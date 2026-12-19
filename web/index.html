@@ -92,8 +92,6 @@
   #outDbText{font:11px var(--mono);color:var(--mu);min-width:38px}
   #outMute{background:transparent;color:#fff;border:1px solid var(--ln);border-radius:6px;font:700 10px var(--mono);padding:2px 6px;cursor:pointer}
   #outMute.on{color:#33D17A;border-color:#33D17A}
-  #outMeter{width:5px;height:20px;background:#ffffff14;border-radius:2px;display:inline-flex;align-items:flex-end;overflow:hidden}
-  #outMeter i{display:block;width:100%;height:0;background:linear-gradient(#e23b4e,#ffd93b 12%,#33D17A 30%)}
 </style>
 </head>
 <body class="mp">
@@ -107,8 +105,8 @@
     <a class="mp-link" id="openLink">Open</a><span class="sep">·</span>
     <a class="mp-link" id="settingsLink">Voice</a>
     <span class="sep">·</span>
-    <span id="outStrip" hidden title="Where the voice plays (AAM strip: device, volume, mute, meter)">
-      <span id="outWrap"><button id="outDev" title="Sound out"><svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10L5 10H2z"/><path d="M11 5.2a4 4 0 0 1 0 5.6l-.8-.8a2.9 2.9 0 0 0 0-4z"/><path d="M12.6 3.6a6.3 6.3 0 0 1 0 8.8l-.8-.8a5.2 5.2 0 0 0 0-7.2z"/></svg><span id="outName">Mac default</span><span class="chev">⌄</span><i class="hair"><i id="outHair"></i></i></button></span><input id="outDb" type="range" min="-60" max="6" step="1" title="volume, dB (double click = 0 dB)"><span id="outDbText"></span><button id="outMute" title="mute">M</button><span id="outMeter"><i></i></span>
+    <span id="outStrip" hidden title="Where the voice plays (AAM strip: device with its hairline meter, volume, mute)">
+      <span id="outWrap"><button id="outDev" title="Sound out"><svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10L5 10H2z"/><path d="M11 5.2a4 4 0 0 1 0 5.6l-.8-.8a2.9 2.9 0 0 0 0-4z"/><path d="M12.6 3.6a6.3 6.3 0 0 1 0 8.8l-.8-.8a5.2 5.2 0 0 0 0-7.2z"/></svg><span id="outName">Mac default</span><span class="chev">⌄</span><i class="hair"><i id="outHair"></i></i></button></span><input id="outDb" type="range" min="-60" max="6" step="1" title="volume, dB (double click = 0 dB)"><span id="outDbText"></span><button id="outMute" title="mute">M</button>
     </span>
   </nav>
 </header>
