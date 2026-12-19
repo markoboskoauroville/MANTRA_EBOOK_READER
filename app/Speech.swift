@@ -135,7 +135,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     func sentence(text: String, engine: String, voice: String, model: String, book: String) -> [String: Any] {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return ["ok": false, "error": "empty sentence"] }
-        let who = engine == "live" ? "live|\(Speech.voiceID)|\(Speech.models[0])" : engine == "edge" ? "edge|\(voice)" : "local2|\(voice)|\(model)"
+        let who = engine == "live" ? "live|\(Speech.voiceID)|\(Speech.models[0])" : engine == "edge" ? "edge2|\(voice)" : "local2|\(voice)|\(model)"
         let dir = cacheRoot.appendingPathComponent(String(hash(book).prefix(16)))
         let base = dir.appendingPathComponent(String(hash(who + "\n" + text).prefix(24)))
         let mp3 = base.appendingPathExtension("mp3"), js = base.appendingPathExtension("json")

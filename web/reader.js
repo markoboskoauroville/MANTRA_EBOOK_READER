@@ -4,7 +4,7 @@
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './foliate/view.js'
 import { makeScanBook } from './scan.js'
-import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, settings, doorState, setEngine, setVoice } from './speech.js'
+import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, settings, doorState, setEngine, setVoice } from './speech.js'
 import { startOutStrip, openOut } from './outstrip.js'
 import { flatSelect, closeAll } from './flatselect.js'
 
@@ -66,6 +66,7 @@ function buildToc(book) {
 
 function relocate({ detail }) {
   const { fraction = 0, tocItem, location, cfi } = detail
+  readWarm()                                   // v18 (R6): the page's first sentences made now, so Play sounds at once
   $('#bar i').style.width = (fraction * 100).toFixed(2) + '%'
   const pct = Math.round(fraction * 100) + '%'
   const label = tocItem?.label?.trim() ?? ''

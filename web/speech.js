@@ -370,6 +370,20 @@ export function step(d) {
 export function reset() {
   stop(); unlight(); st.doc = null; st.sents = []; st.idx = 0; st.loaded = false; st.stepped = false; st.made = new Map(); audio.removeAttribute('src')
 }
+// v18 (R6, strategy 19.12: "cache the first sentences of the page the moment a book or page opens (EDGE is free), so
+// Play starts at once"): half a second after the page settles, its first three sentences are made (EDGE only: LIVE costs
+// credit, LOCAL would load a Mac that is short of memory). They land in the app's cache; Play then finds them ready.
+let warmTimer = 0
+export function warm() {
+  clearTimeout(warmTimer)
+  warmTimer = setTimeout(() => {
+    if (st.playing || prefs.engine !== 'edge' || !native || !getView()) return
+    if (!prepare()) return
+    const i = firstOnPage()
+    for (let k = 0; k < 3 && i + k < st.sents.length; k++) make(i + k)
+  }, 500)
+}
+
 export function onLoad() { if (!st.turning && st.playing) stop() }
 
 // ---------- the controls ----------
