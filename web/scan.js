@@ -303,8 +303,12 @@ export function layout(page, neighbours = []) {
       const jumped = l.y + l.h / 2 < prev.y + prev.h / 2 - mh * 0.3 || l.x > prev.x + prev.w   // a new column or band
       const indent = l.x - prev.x > mh * 0.6 && /[.!?:"”’)]$/.test(last.say)
       const shortPrev = prev.w < l.w * 0.75                          // a heading, or the last line of a paragraph
-      if (prev.end || jumped || gapY > mh * 0.8 || indent || shortPrev) last.sep = '\n'
-      else if (/[A-Za-z\u00C0-\u024F][-\u00AC\u00AD]$/.test(last.say) && /^\p{Ll}/u.test(l.words[0].t)) {
+      const lower = /^\p{Ll}/u.test(l.words[0].t)
+      // v30 (R5): a sentence running from the foot of one column (the left page of a spread) to the top of the next
+      // is one sentence: no sentence end before the jump and a lower-case start after it
+      const carried = jumped && lower && !l.caption && !/[.!?:]["”’)\]]*$/.test(last.say)
+      if (!carried && (prev.end || jumped || gapY > mh * 0.8 || indent || shortPrev)) last.sep = '\n'
+      else if (/[A-Za-z\u00C0-\u024F][-\u00AC\u00AD]$/.test(last.say) && lower) {
         last.say = last.say.slice(0, -1); last.sep = ''                                       // dra- / matically
       } else last.sep = ' '
     }
