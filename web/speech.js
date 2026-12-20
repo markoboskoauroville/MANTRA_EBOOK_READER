@@ -294,21 +294,44 @@ function ahead(i) {
 // its second sentence was made only after the turn). The next section's text comes from its own document (same HTML as
 // the one foliate will show, so the same sentences); the app's cache is keyed by the text, so they are found at the turn.
 // EDGE and LIVE only: LOCAL makes one clip at a time and is already behind.
-let nextWarmed = ''
-async function warmNext() {
+// v31 (R6, strategy 19:05: "the first two sentences of the NEXT page, the PREVIOUS page and the page where he LAST
+// STOPPED"): one warm-up for any section, each section warmed once per book + engine + voice. Every made sentence stays
+// in the app's cache (keyed by text + voice per book, cleared only by Settings > Clear), so a page read once starts at
+// once for ever.
+const warmed = new Set()
+function preMake(texts) {
+  for (const t of texts)
+    preAsk({ type: 'sentence', text: t, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, book: getBook() }, false, true)
+}
+async function warmSection(k, n, what) {
   const sections = getView()?.book?.sections
   if (!sections || prefs.engine === 'local' || !native) return
-  let k = st.section + 1
-  while (k < sections.length && sections[k]?.linear === 'no') k++
+  const step = what === 'previous' ? -1 : 1
+  while (k >= 0 && k < sections.length && sections[k]?.linear === 'no') k += step
   const key = getBook() + '|' + prefs.engine + '|' + voiceOf(prefs.engine) + '|' + k
-  if (k >= sections.length || nextWarmed === key || !sections[k]?.createDocument) return
-  nextWarmed = key
+  if (k < 0 || k >= sections.length || k === st.section || warmed.has(key) || !sections[k]?.createDocument) return
+  warmed.add(key)
   try {
     const sents = build(await sections[k].createDocument()).sents
-    for (const x of sents.slice(0, 3))
-      preAsk({ type: 'sentence', text: x.text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, book: getBook() }, false, true)
-    ev('next page pre-made', `${Math.min(3, sents.length)} sentences of p${k + 1}`)
-  } catch (e) { ev('next page not pre-made', e.message || '') }
+    preMake(sents.slice(0, n).map(x => x.text))
+    ev(what + ' page pre-made', `${Math.min(n, sents.length)} sentences of p${k + 1}`)
+  } catch (e) { warmed.delete(key); ev(what + ' page not pre-made', e.message || '') }
+}
+// v23: the next page's first 3 while this page is read (a page turn finds them); v31: the previous page's first 2
+function warmNext() { warmSection(st.section + 1, 3, 'next') }
+function warmPrev() { warmSection(st.section - 1, 2, 'previous') }
+// v31: the sentence where reading last stopped and the one after it, again whenever another page opens (a jump back to
+// it starts at once; a cache hit costs nothing)
+function warmStopped() {
+  const l = st.lastStop
+  if (!l || l.book !== getBook() || l.section === st.section || prefs.engine === 'local' || !native) return
+  preMake(l.texts)
+  ev('last stop pre-made', `p${l.section + 1} s${l.idx}`)
+}
+function noteStop() {
+  const s = st.sents?.[st.idx]
+  if (!s || !st.doc) return
+  st.lastStop = { book: getBook(), section: st.section, idx: st.idx, texts: st.sents.slice(st.idx, st.idx + 2).map(x => x.text) }
 }
 
 async function playAt(i) {
@@ -415,6 +438,7 @@ function failed(r) {
 
 function stop(msg, why) {
   ev('STOP', why || msg || '')
+  if (st.playing) noteStop()
   st.token++
   st.playing = false
   audio.pause()
@@ -426,7 +450,7 @@ function stop(msg, why) {
 
 export function toggle() {
   if (st.playing) {                     // pause: the sentence band stays, softly; Space again goes on from here
-    ev('pause'); st.playing = false; st.waiting = false; audio.pause(); paint(); return
+    ev('pause'); noteStop(); st.playing = false; st.waiting = false; audio.pause(); paint(); return
   }
   if (!getView()) return say('Open a book first.')
   st.asked = performance.now(); st.p2s = null; st.p2sFrom = 'resume'           // v19 (R6): Play -> sound, measured here, given to the door
@@ -487,6 +511,7 @@ export function warm(tries = 8) {
     const i = firstOnPage()
     for (let k = 0; k < 3 && i + k < st.sents.length; k++) make(i + k)
     warmNext()                                    // v24: and the next page's first sentences (a page turn finds them)
+    warmPrev(); warmStopped()                     // v31: the previous page's first 2, the last stop's 2
   }, 150)                                         // v24: 150 ms, not 500: Edge needs 2.5 s+ itself, start sooner
 }
 
