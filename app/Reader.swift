@@ -56,6 +56,7 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         guard ready else { queued = url; return }
         d.set(url.deletingLastPathComponent().path, forKey: "lastFolder")
         d.set(url.path, forKey: "lastBook")       // v34: the app opens this book again at start, on its saved page
+        if let n = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int { d.set(n, forKey: "lastBookSize") }
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         let token = UUID().uuidString
         let name = url.lastPathComponent
@@ -70,7 +71,8 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         scan.close()
         books = [token: url]                      // one book at a time; the old bytes are let go
         let src = "mantra://book/\(token)/" + (name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "book")
-        let place = d.string(forKey: "place:" + url.path) ?? ""
+        // v35: the place is kept by path AND by the file's size, so a renamed or moved book still opens on its page
+        let place = Reader.sizeKey(url.path).flatMap { d.string(forKey: $0) } ?? d.string(forKey: "place:" + url.path) ?? ""
         run("return await window.mantraOpen(src, name, key, place, size)",
             ["src": src, "name": name, "key": url.path, "place": place, "size": size])
     }
@@ -83,6 +85,28 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
                 self.webView.callAsyncJavaScript("window.mantraRead?.start(e)", arguments: ["e": eng], in: nil, in: .page, completionHandler: nil)
             }
         }
+    }
+
+    // v35: "size:<bytes>" (+ "|page" / "|text" for a scan) for a book file; nil for a folder or a missing file
+    static func sizeKey(_ key: String) -> String? {
+        let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+        guard let a = try? FileManager.default.attributesOfItem(atPath: parts[0]), (a[.type] as? FileAttributeType) == .typeRegular,
+              let n = a[.size] as? Int, n > 0 else { return nil }
+        return "size:\(n)" + (parts.count > 1 ? "|" + parts[1] : "")
+    }
+
+    // v35: the last book, found again when it was renamed in its folder (same size)
+    static func lastBook() -> URL? {
+        let d = UserDefaults.standard
+        guard let p = d.string(forKey: "lastBook") else { return nil }
+        if FileManager.default.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
+        let n = d.integer(forKey: "lastBookSize"), dir = (p as NSString).deletingLastPathComponent
+        guard n > 0, let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return nil }
+        for f in names {
+            let q = (dir as NSString).appendingPathComponent(f)
+            if let a = try? FileManager.default.attributesOfItem(atPath: q), (a[.size] as? Int) == n { return URL(fileURLWithPath: q) }
+        }
+        return nil
     }
 
     func font(_ step: Int) { js("window.mantraFont(\(step))") }
@@ -102,7 +126,10 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         case "link":
             if let h = b["href"] as? String, let u = URL(string: h), ["http", "https", "mailto"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) }
         case "place":
-            if let k = b["key"] as? String, let cfi = b["cfi"] as? String, !k.isEmpty { d.set(cfi, forKey: "place:" + k) }
+            if let k = b["key"] as? String, let cfi = b["cfi"] as? String, !k.isEmpty {
+                d.set(cfi, forKey: "place:" + k)
+                if let sk = Reader.sizeKey(k) { d.set(cfi, forKey: sk) }   // v35
+            }
         case "font":
             if let s = b["size"] as? Int { d.set(s, forKey: "fontSize") }
         default: break

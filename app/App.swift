@@ -4,7 +4,7 @@
 // Built only by the GitHub workflow (build.sh), never on the Mac.
 import AppKit
 
-let VERSION = 34
+let VERSION = 35
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -61,8 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         for a in args { pending.append(URL(fileURLWithPath: a)) }
         // v34: no book given = the last book read, on the page where it was left
-        if pending.isEmpty, let last = UserDefaults.standard.string(forKey: "lastBook"),
-           FileManager.default.fileExists(atPath: last) { pending.append(URL(fileURLWithPath: last)) }
+        if pending.isEmpty, let last = Reader.lastBook() { pending.append(last) }   // v35: found again if renamed
         pending.forEach { reader.open($0) }
         pending = []
         Updater.checkAtStart()
