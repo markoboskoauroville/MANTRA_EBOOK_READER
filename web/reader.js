@@ -122,9 +122,16 @@ function savePlace(cfi) {
 }
 
 function keys(e) {
-  if (e.metaKey || e.ctrlKey || e.altKey) return
   if (e.target?.closest?.('select,input')) return
-  if (e.key === ' ') { e.preventDefault(); readGo() }               // v3: Space reads aloud / pauses
+  // v42: Space by mode. READ: Space = next page, Control+Space (or Shift+Space) = the page before. AUDIO: Space = play / pause
+  if (e.key === ' ' && !e.metaKey && !e.altKey) {
+    e.preventDefault()
+    if (mode === 'audio') { if (!e.ctrlKey && !e.shiftKey) readToggle() }
+    else (e.ctrlKey || e.shiftKey) ? view?.prev() : view?.next()
+    return
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.key === 'r' || e.key === 'a') { setMode(e.key === 'r' ? 'book' : 'audio', 'key'); return }   // v42: R = READ, A = AUDIO
   else if (e.key === '[') readStep(-1)
   else if (e.key === ']') readStep(1)
   else if (e.key === 'Escape') {
@@ -390,7 +397,7 @@ window.mantraDoor = {
   next() { view?.next(); return !!view },
   prev() { view?.prev(); return !!view },
   fullscreen(on, ui) { if (!on) { setBare(false); setFull(false) } else if (ui === false) setBare(true); else { setBare(false); setFull(true) } return true },
-  mode(m) { return setMode(m, 'door') },
+  mode(m) { return setMode(m === 'read' ? 'book' : m, 'door') },
   goto(n) { if (!view) return false; view.goTo(Math.max(0, (n | 0) - 1)); return true },
   engine(e) { return setEngine(e) },
   voice(v) { return setVoice(v) },

@@ -109,7 +109,7 @@ final class Door {
             pageCall("window.mantraDoor.fullscreen(\(on), \(ui))")
         case ("POST", "/mode"):         // v38: the footer's mode, book | audio (tests)
             let m = ((a["mode"] as? String) ?? "").lowercased()
-            guard ["book", "audio"].contains(m) else { return done(["ok": false, "message": "mode: book or audio"]) }
+            guard ["read", "book", "audio"].contains(m) else { return done(["ok": false, "message": "mode: read or audio"]) }
             pageCall("window.mantraDoor.mode(\(Door.js(m)))")
         case ("POST", "/goto"):
             let n = (a["page"] as? NSNumber)?.intValue ?? Int((a["page"] as? String) ?? "") ?? 0
