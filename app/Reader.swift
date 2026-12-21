@@ -55,6 +55,7 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
     func open(_ url: URL) {
         guard ready else { queued = url; return }
         d.set(url.deletingLastPathComponent().path, forKey: "lastFolder")
+        d.set(url.path, forKey: "lastBook")       // v34: the app opens this book again at start, on its saved page
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         let token = UUID().uuidString
         let name = url.lastPathComponent
