@@ -27,7 +27,7 @@
   #empty .mp-h1{font-size:clamp(40px,6vw,84px)}
   #empty .mp-btn{justify-self:center}
   #err{color:var(--er);font:13px var(--mono)}
-  footer{flex:none;display:flex;align-items:center;gap:16px;padding:0 28px 16px}
+  footer{flex:none;display:flex;align-items:center;gap:16px;padding:0 28px 16px;height:52px;box-sizing:border-box}   /* v36: one height in both modes, the page never reflows */
   #bar{flex:1;height:2px;background:var(--ln);border-radius:2px;position:relative;cursor:pointer}
   #bar i{position:absolute;left:0;top:0;bottom:0;background:var(--ac);border-radius:2px;width:0}
   #where{flex:0 1 auto;min-width:90px;max-width:300px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
