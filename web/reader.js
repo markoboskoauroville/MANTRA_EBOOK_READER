@@ -55,6 +55,19 @@ function tocList(items, level = 0, out = []) {
 let tocFlat = [], tocHere = null              // v32: the contents as one list, and the chapter the page is in
 
 // v32: Down = the next chapter of the contents, Up = the previous one (Left / Right stay page by page)
+// v33: the footer is in one of two modes; reading aloud from BOOK moves it to AUDIO, BOOK stops the voice
+let mode = localStorage.footMode === 'audio' ? 'audio' : 'book'
+function setMode(m) {
+  if (m !== 'book' && m !== 'audio') return false
+  if (m === 'book' && doorState().playing) readToggle()
+  mode = m; localStorage.footMode = m
+  const f = document.querySelector('footer')
+  f.classList.toggle('mode-book', m === 'book'); f.classList.toggle('mode-audio', m === 'audio')
+  for (const e of document.querySelectorAll('[data-mode]')) e.classList.toggle('chosen', e.dataset.mode === m)
+  return true
+}
+function readGo() { if (!doorState().playing && mode !== 'audio') setMode('audio'); readToggle() }
+
 function chapterStep(dir) {
   if (!view || !tocFlat.length) return
   const i = tocFlat.findIndex(t => t.href === tocHere)
@@ -101,7 +114,7 @@ function savePlace(cfi) {
 function keys(e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return
   if (e.target?.closest?.('select,input')) return
-  if (e.key === ' ') { e.preventDefault(); readToggle() }               // v3: Space reads aloud / pauses
+  if (e.key === ' ') { e.preventDefault(); readGo() }               // v3: Space reads aloud / pauses
   else if (e.key === '[') readStep(-1)
   else if (e.key === ']') readStep(1)
   else if (e.key === 'Escape') {
@@ -267,6 +280,10 @@ window.mantraMenu = async name => {
 $('#openBtn').onclick = askOpen
 $('#openLink').onclick = askOpen
 $('#tocLink').onclick = () => { $('#toc').classList.toggle('show'); $('#tocLink').classList.toggle('here') }
+$('#prevCh').onclick = () => chapterStep(-1)
+$('#nextCh').onclick = () => chapterStep(1)
+for (const e of document.querySelectorAll('[data-mode]')) e.onclick = () => setMode(e.dataset.mode)
+setMode(mode)
 $('#prev').onclick = () => view?.goLeft()
 $('#next').onclick = () => view?.goRight()
 $('#smaller').onclick = () => setFont(-10)
@@ -294,7 +311,7 @@ function pageClick(e) {
   if (downAt && (downAt.sel || Math.hypot(e.screenX - downAt.x, e.screenY - downAt.y) > 4)) return   // a drag, or a deselect
   if (e.target?.ownerDocument?.getSelection?.()?.toString().trim()) return                 // text selected
   clearTimeout(clickTimer)
-  clickTimer = setTimeout(() => { if (view) readToggle() }, DOUBLE_MS())
+  clickTimer = setTimeout(() => { if (view) readGo() }, DOUBLE_MS())
 }
 function pageDouble(e) {
   clearTimeout(clickTimer)
@@ -324,7 +341,7 @@ window.mantraDoor = {
     return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? -1) + 1,
              pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), ...doorState() }
   },
-  play() { if (!doorState().playing) readToggle(); return true },
+  play() { if (!doorState().playing) readGo(); return true },
   pause() { if (doorState().playing) readToggle(); return true },
   next() { view?.next(); return !!view },
   prev() { view?.prev(); return !!view },

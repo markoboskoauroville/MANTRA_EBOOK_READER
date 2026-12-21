@@ -49,6 +49,11 @@
   .eng.off{opacity:.38}
   #rstatus{font:12px var(--mono);color:var(--mu);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #rstatus a{color:#33D17A;cursor:pointer}
+  /* v33: two modes in the footer, BOOK (read by hand) and AUDIO (read aloud); each shows only its own controls */
+  #modeSw{flex:none;display:inline-flex;gap:6px}
+  footer.mode-book .au, footer.mode-audio .bk{display:none !important}
+  footer.mode-audio #rstatus{flex:1;max-width:none}
+  #footVoiceWrap{display:inline-flex;align-items:center;max-width:240px}
   #settings{position:fixed;inset:60px 0 0 0;background:#0009;display:none;place-items:center;z-index:9}
   #settings.show{display:grid}
   #settings .mp-card{width:min(560px,92vw);max-height:calc(100vh - 84px);overflow:auto;padding:26px 30px;display:grid;gap:18px;transform:none!important}
@@ -128,8 +133,9 @@
     </div>
   </section>
 </main>
-<footer>
-  <div id="read">
+<footer class="mode-book">
+  <span id="modeSw" title="BOOK: read by hand · AUDIO: the book read aloud"><span class="eng" data-mode="book">BOOK</span><span class="eng" data-mode="audio">AUDIO</span></span>
+  <div id="read" class="au">
     <button id="readBtn" aria-label="read aloud" title="Read aloud (Space)"><i></i></button>
     <a class="rk" id="prevSent" title="previous sentence ( [ )">⏮</a>
     <a class="rk" id="nextSent" title="next sentence ( ] )">⏭</a>
@@ -137,13 +143,16 @@
     <span class="eng" data-engine="live">LIVE</span>
     <span class="eng" data-engine="local">LOCAL</span>
     <span class="eng" data-engine="edge">EDGE</span>
-    <span id="rstatus"></span>
+    <span id="footVoiceWrap"><select id="footVoice" title="the voice"></select></span>
   </div>
-  <a class="mp-link k" id="prev">‹ back</a>
-  <div id="bar"><i></i></div>
-  <a class="mp-link k" id="next">next ›</a>
-  <span class="mp-label" id="where"></span>
-  <span id="ocr"></span>
+  <span id="rstatus" class="au"></span>
+  <a class="mp-link k bk" id="prevCh" title="previous chapter (↑)">« chapter</a>
+  <a class="mp-link k bk" id="prev" title="previous page (←)">‹ back</a>
+  <div id="bar" class="bk"><i></i></div>
+  <a class="mp-link k bk" id="next" title="next page (→)">next ›</a>
+  <a class="mp-link k bk" id="nextCh" title="next chapter (↓)">chapter »</a>
+  <span class="mp-label bk" id="where"></span>
+  <span id="ocr" class="bk"></span>
 </footer>
 <div id="settings">
   <div class="mp-card">

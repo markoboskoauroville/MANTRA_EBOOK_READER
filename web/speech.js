@@ -579,6 +579,13 @@ function paint() {
   for (const v of ev) es.append(new Option(v.label, v.name, false, v.name === prefs.edgeVoice))
   if (!ev.length) es.append(new Option('the Voice Engine is not running', ''))
   if (ev.length && !ev.some(v => v.name === prefs.edgeVoice)) es.append(new Option(prefs.edgeVoice, prefs.edgeVoice, false, true))
+  // v33: the footer's voice, for the engine in use (LIVE has one voice: Beatrice)
+  const fv = $('#footVoice')
+  fv.innerHTML = ''
+  if (prefs.engine === 'edge') for (const o of es.options) fv.append(new Option(o.text, o.value, false, o.selected))
+  else if (prefs.engine === 'local') for (const o of sel.options) fv.append(new Option(o.text, o.value, false, o.selected))
+  else fv.append(new Option('Beatrice', '', false, true))
+  fv.disabled = prefs.engine === 'live'
   $('#edgeVer').textContent = status.edge?.version ? `edge-tts ${status.edge.version}` + (status.edge.repair ? ` · ${status.edge.repair}` : '') : ''
   $('#cachePath').textContent = status.cache || ''
   $('#cacheSize').textContent = mb(status.cacheBytes || 0)
@@ -615,7 +622,8 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   for (const e of document.querySelectorAll('[data-engine]')) e.onclick = () => setPref('engine', e.dataset.engine)
   for (const e of document.querySelectorAll('[data-model]')) e.onclick = () => setPref('model', e.dataset.model)
   $('#voiceSel').onchange = e => setPref('voice', e.target.value)
-  flatSelect($('#voiceSel')); flatSelect($('#edgeSel'))
+  flatSelect($('#voiceSel')); flatSelect($('#edgeSel')); flatSelect($('#footVoice'))
+  $('#footVoice').onchange = e => e.target.value && setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', e.target.value)
   $('#edgeSel').onchange = e => e.target.value && setPref('edgeVoice', e.target.value)
   $('#edgeSample').onclick = sample
   $('#chooseKey').onclick = async () => { const k = await ask({ type: 'chooseKeyFile' }); if (k) status.keys = k; paint() }
