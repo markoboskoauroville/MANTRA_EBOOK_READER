@@ -57,8 +57,10 @@ let tocFlat = [], tocHere = null              // v32: the contents as one list, 
 // v32: Down = the next chapter of the contents, Up = the previous one (Left / Right stay page by page)
 // v33: the footer is in one of two modes; reading aloud from BOOK moves it to AUDIO, BOOK stops the voice
 let mode = localStorage.footMode === 'audio' ? 'audio' : 'book'
-function setMode(m) {
+const modeLog = []                                  // v38: who changed the mode, for the door's /state
+function setMode(m, why = '') {
   if (m !== 'book' && m !== 'audio') return false
+  modeLog.push(new Date().toISOString().slice(11, 23) + ' ' + m + ' ' + why); if (modeLog.length > 12) modeLog.shift()
   if (m === 'book' && doorState().playing) readToggle()
   mode = m; localStorage.footMode = m
   const f = document.querySelector('footer')
@@ -66,7 +68,7 @@ function setMode(m) {
   for (const e of document.querySelectorAll('[data-mode]')) e.classList.toggle('chosen', e.dataset.mode === m)
   return true
 }
-function readGo() { if (!doorState().playing && mode !== 'audio') setMode('audio'); readToggle() }
+function readGo() { if (!doorState().playing && mode !== 'audio') setMode('audio', 'read'); readToggle() }
 
 function chapterStep(dir) {
   if (!view || !tocFlat.length) return
@@ -284,8 +286,8 @@ $('#tocLink').onclick = () => { $('#toc').classList.toggle('show'); $('#tocLink'
 $('#page').addEventListener('wheel', pageWheel, { passive: false })   // v37: the margins around the text too
 $('#prevCh').onclick = () => chapterStep(-1)
 $('#nextCh').onclick = () => chapterStep(1)
-for (const e of document.querySelectorAll('[data-mode]')) e.onclick = () => setMode(e.dataset.mode)
-setMode(mode)
+for (const e of document.querySelectorAll('[data-mode]')) e.onclick = () => setMode(e.dataset.mode, 'button')
+setMode(mode, 'start')
 $('#prev').onclick = () => view?.goLeft()
 $('#next').onclick = () => view?.goRight()
 $('#smaller').onclick = () => setFont(-10)
@@ -334,9 +336,10 @@ function pageWheel(e) {
   if (!view || e.ctrlKey || e.target?.closest?.('#toc,#settings,select,.fl-list')) return
   e.preventDefault()
   const d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? 400 : 1)
-  clearTimeout(wheelIdle); wheelIdle = setTimeout(() => { wheelSum = 0 }, 300)
+  const fresh = !wheelIdle                                      // v38: the first notch after a still moment turns at once
+  clearTimeout(wheelIdle); wheelIdle = setTimeout(() => { wheelSum = 0; wheelIdle = 0 }, 300)
   wheelSum += d
-  if (Math.abs(wheelSum) < WHEEL_STEP || performance.now() - wheelLast < WHEEL_GAP) return
+  if (!d || (!fresh && Math.abs(wheelSum) < WHEEL_STEP) || performance.now() - wheelLast < WHEEL_GAP) return
   const fwd = wheelSum > 0
   wheelSum = 0; wheelLast = performance.now()
   fwd ? view.next() : view.prev()
@@ -368,13 +371,14 @@ window.mantraDoor = {
   state() {
     const loc = view?.lastLocation
     return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? -1) + 1,
-             pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), ...doorState() }
+             pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), mode, mode_log: modeLog, ...doorState() }
   },
   play() { if (!doorState().playing) readGo(); return true },
   pause() { if (doorState().playing) readToggle(); return true },
   next() { view?.next(); return !!view },
   prev() { view?.prev(); return !!view },
   fullscreen(on, ui) { if (!on) { setBare(false); setFull(false) } else if (ui === false) setBare(true); else { setBare(false); setFull(true) } return true },
+  mode(m) { return setMode(m, 'door') },
   goto(n) { if (!view) return false; view.goTo(Math.max(0, (n | 0) - 1)); return true },
   engine(e) { return setEngine(e) },
   voice(v) { return setVoice(v) },

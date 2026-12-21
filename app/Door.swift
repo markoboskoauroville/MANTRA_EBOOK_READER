@@ -107,6 +107,10 @@ final class Door {
         case ("POST", "/fullscreen"):   // v26: {on: true|false, ui: true|false}; on without ui = the page alone (Esc brings the UI back)
             let on = (a["on"] as? Bool) ?? true, ui = (a["ui"] as? Bool) ?? true
             pageCall("window.mantraDoor.fullscreen(\(on), \(ui))")
+        case ("POST", "/mode"):         // v38: the footer's mode, book | audio (tests)
+            let m = ((a["mode"] as? String) ?? "").lowercased()
+            guard ["book", "audio"].contains(m) else { return done(["ok": false, "message": "mode: book or audio"]) }
+            pageCall("window.mantraDoor.mode(\(Door.js(m)))")
         case ("POST", "/goto"):
             let n = (a["page"] as? NSNumber)?.intValue ?? Int((a["page"] as? String) ?? "") ?? 0
             guard n > 0 else { return done(["ok": false, "message": "page (1-based) is required"]) }
