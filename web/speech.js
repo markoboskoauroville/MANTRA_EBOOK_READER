@@ -486,6 +486,36 @@ export function start(engine) {
   if (!st.playing) setTimeout(toggle, 600)
 }
 
+// v37: AUDIO mode, a click in the text reads from the word clicked. The sentence it is in is cut at that word (the first
+// half stays a sentence of its own, so ⏮ still finds it); what was made for this page is asked again (the app's cache is
+// keyed by the text, so nothing already made is made twice)
+export function readFrom(doc, x, y) {
+  if (!getView() || !prepare() || doc !== st.doc) return false
+  const c = doc.caretRangeFromPoint?.(x, y)
+  if (!c || c.startContainer.nodeType !== 3) return false
+  const k = st.built.nodes.findIndex(n => n.node === c.startContainer)
+  if (k < 0) return false
+  const str = st.built.str
+  let off = st.built.nodes[k].start + c.startOffset
+  while (off > 0 && /[\p{L}\p{N}'’\u00AD-]/u.test(str[off - 1])) off--     // back to the start of the clicked word
+  let i = st.sents.findIndex(t => off < t.e)
+  if (i < 0) return false
+  const t = st.sents[i]
+  if (off > t.s) {
+    while (off < t.e && /\s/.test(str[off])) off++
+    if (off < t.e) {
+      st.sents.splice(i, 1, sentence(str, t.s, off), sentence(str, off, t.e)); i++
+      st.made = new Map(); st.jobs = new Map(); st.gen = (st.gen || 0) + 1
+    }
+  }
+  if (prefs.engine === 'live' && !status.keys.count) { say('No Speechify key found. Choose the key file in Settings, or read with LOCAL.', true); return true }
+  ev('play from the word clicked', JSON.stringify(st.sents[i].text.split(' ').slice(0, 3).join(' ')))
+  st.asked = performance.now(); st.p2s = null; st.p2sFrom = 'click'
+  st.playing = true; st.waiting = false; paint()
+  playAt(i)
+  return true
+}
+
 export function step(d) {
   if (!getView() || !prepare()) return
   const i = Math.max(0, Math.min(st.sents.length - 1, st.idx + d))

@@ -4,7 +4,7 @@
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './foliate/view.js'
 import { makeScanBook } from './scan.js'
-import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, settings, doorState, setEngine, setVoice } from './speech.js'
+import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice } from './speech.js'
 import { startOutStrip, openOut } from './outstrip.js'
 import { flatSelect, closeAll } from './flatselect.js'
 
@@ -157,6 +157,7 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   view.addEventListener('load', ({ detail: { doc } }) => {
     doc.addEventListener('keydown', keys)
     doc.addEventListener('mousedown', pageDown); doc.addEventListener('click', pageClick); doc.addEventListener('dblclick', pageDouble)   // v26
+    doc.addEventListener('contextmenu', pageBack); doc.addEventListener('wheel', pageWheel, { passive: false })   // v37
     readOnLoad(); readWarm()
   })
   const title = lang(book.metadata?.title) || name || 'Untitled'
@@ -280,6 +281,7 @@ window.mantraMenu = async name => {
 $('#openBtn').onclick = askOpen
 $('#openLink').onclick = askOpen
 $('#tocLink').onclick = () => { $('#toc').classList.toggle('show'); $('#tocLink').classList.toggle('here') }
+$('#page').addEventListener('wheel', pageWheel, { passive: false })   // v37: the margins around the text too
 $('#prevCh').onclick = () => chapterStep(-1)
 $('#nextCh').onclick = () => chapterStep(1)
 for (const e of document.querySelectorAll('[data-mode]')) e.onclick = () => setMode(e.dataset.mode)
@@ -304,17 +306,44 @@ const DOUBLE_MS = () => window.mantraDoubleMs || 500          // the Mac's own d
 let clickTimer = 0, downAt = null
 const CONTROL = 'a,button,input,select,textarea,label,summary,[role=button],[contenteditable]'
 // v27: a click that only clears a selection left on the page does not toggle either
-function pageDown(e) { downAt = { x: e.screenX, y: e.screenY, sel: !!e.target?.ownerDocument?.getSelection?.()?.toString().trim() } }
+function pageDown(e) { if (mode === 'book' && e.detail > 1) e.preventDefault()   // v37: quick clicks turn pages, never select a word
+  downAt = { x: e.screenX, y: e.screenY, sel: !!e.target?.ownerDocument?.getSelection?.()?.toString().trim() } }
 function pageClick(e) {
-  if (e.button !== 0 || e.detail > 1 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  if (e.button !== 0 || (e.detail > 1 && mode !== 'book') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
   if (e.target?.closest?.(CONTROL)) return
   if (downAt && (downAt.sel || Math.hypot(e.screenX - downAt.x, e.screenY - downAt.y) > 4)) return   // a drag, or a deselect
   if (e.target?.ownerDocument?.getSelection?.()?.toString().trim()) return                 // text selected
   clearTimeout(clickTimer)
-  clickTimer = setTimeout(() => { if (view) readGo() }, DOUBLE_MS())
+  // v37: BOOK = a click is the next page, at once (two quick clicks = two pages); AUDIO = read from the word clicked
+  // (after the double-click time: a double click is still the page alone)
+  if (mode === 'book') { view?.next(); return }
+  const doc = e.target?.ownerDocument, x = e.clientX, y = e.clientY
+  clickTimer = setTimeout(() => { if (view && !readFrom(doc, x, y)) readGo() }, DOUBLE_MS())
+}
+// v37: the right button = the page before (no menu)
+function pageBack(e) {
+  if (e.target?.closest?.(CONTROL)) return
+  e.preventDefault(); clearTimeout(clickTimer); view?.prev()
+}
+// v37: the wheel (and the SlimBlade's twist) turns pages: down / clockwise = forward, up / counter-clockwise = back.
+// The movement is added up; one page per WHEEL_STEP of it, at most one turn per WHEEL_GAP ms (a trackpad's glide
+// would otherwise run through the book)
+const WHEEL_STEP = 40, WHEEL_GAP = 220
+let wheelSum = 0, wheelLast = 0, wheelIdle = 0
+function pageWheel(e) {
+  if (!view || e.ctrlKey || e.target?.closest?.('#toc,#settings,select,.fl-list')) return
+  e.preventDefault()
+  const d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? 400 : 1)
+  clearTimeout(wheelIdle); wheelIdle = setTimeout(() => { wheelSum = 0 }, 300)
+  wheelSum += d
+  if (Math.abs(wheelSum) < WHEEL_STEP || performance.now() - wheelLast < WHEEL_GAP) return
+  const fwd = wheelSum > 0
+  wheelSum = 0; wheelLast = performance.now()
+  fwd ? view.next() : view.prev()
 }
 function pageDouble(e) {
   clearTimeout(clickTimer)
+  if (mode === 'book') return                                   // v37: BOOK clicks are pages; the page alone from AUDIO or ⤢
   if (e.target?.closest?.(CONTROL)) return
   e.target?.ownerDocument?.getSelection?.()?.removeAllRanges()                              // the word a double click selects
   setBare(true)
