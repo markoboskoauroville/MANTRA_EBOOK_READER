@@ -276,8 +276,15 @@ function make(i, urgent = false) {
   return st.made.get(key)
 }
 
+// v43: a failed answer is not kept: the next ask for this sentence goes to the engine again
+function forget(i) {
+  const key = prefs.engine + '|' + voiceOf(prefs.engine) + '|' + prefs.model + '|' + i
+  st.made.delete(key); st.jobs?.delete(key)
+}
+
 let aheadLocal = 3
 function ahead(i) {
+  if (st.edgeBack) return                         // v43: LOCAL stands in for one sentence; nothing LOCAL is made ahead
   // v29: EDGE ahead by length, not by count: about 25 s of speech (400 letters), at most 12 sentences. Edge now takes 6-9 s
   // a clip; 4 short index entries (1.5 s each) were less than that and left 4-6 s silences
   let k = 1
@@ -340,6 +347,7 @@ async function playAt(i) {
   cancelAnimationFrame(st.raf)
   if (i >= st.sents.length) return nextSection(my)
   if (i < 0) i = 0
+  if (st.edgeBack && st.edgeBack.i !== i) { prefs.engine = 'edge'; st.edgeBack = null; paint() }   // v43: LOCAL was for one sentence
   st.idx = i; st.loaded = false; st.stepped = false
   const s = st.sents[i]
   light('mantra-word')
@@ -369,11 +377,18 @@ async function playAt(i) {
   const took = (performance.now() - t0) / 1000
   if (took > 0.3) console.log(`[speech] sentence ${i} ready in ${took.toFixed(2)} s (${prefs.engine}${r?.cached ? ', cache' : ''})`)
   // v10 (R8): EDGE refused (Microsoft changed or refused its service): read on with LOCAL and say so
+  // v43 (R6, measured 21.12.2026): one Edge time-out (receive 30 s) switched the SAVED engine to LOCAL, and LOCAL on a
+  // Mac with full swap took 40-50 s a sentence: the reading went silent for minutes, even after a restart. Now Edge is
+  // asked once more; only a second refusal reads THIS sentence with LOCAL (not saved), and the next one is EDGE again.
   if (!r?.ok && prefs.engine === 'edge' && status.engine.up && !/not running/.test(r?.error || '')) {
-    setPref('engine', 'local', true); edgeNote = true
-    say(`${r?.error || 'EDGE did not answer.'} Reading with LOCAL.`)
+    forget(i)
+    if (st.edgeRetry !== i) { st.edgeRetry = i; ev('edge retry', (r?.error || '').slice(0, 80)); return playAt(i) }
+    st.edgeRetry = null; prefs.engine = 'local'; st.edgeBack = { i }; edgeNote = true; paint()
+    ev('edge refused twice, LOCAL for one sentence')
+    say(`${r?.error || 'EDGE did not answer.'} This sentence with LOCAL.`)
     return playAt(i)
   }
+  if (r?.ok && st.edgeRetry === i) st.edgeRetry = null
   if (!r?.ok) return failed(r)
   if (!edgeNote) say('')
   edgeNote = false
@@ -623,6 +638,7 @@ function paint() {
 const mb = n => n < 1e6 ? Math.round(n / 1e3) + ' KB' : (n / 1e6).toFixed(1) + ' MB'
 
 function setPref(k, v, quiet) {
+  if (k === 'engine') { st.edgeBack = null; st.edgeRetry = null }   // v43: his own choice ends a one-sentence stand-in
   if (prefs[k] === v) return
   const restart = !quiet && st.playing && (k === 'engine' || k === 'voice' || k === 'model' || (k === 'edgeVoice' && prefs.engine === 'edge'))
   prefs[k] = v
