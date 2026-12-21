@@ -52,8 +52,20 @@ function tocList(items, level = 0, out = []) {
   return out
 }
 
+let tocFlat = [], tocHere = null              // v32: the contents as one list, and the chapter the page is in
+
+// v32: Down = the next chapter of the contents, Up = the previous one (Left / Right stay page by page)
+function chapterStep(dir) {
+  if (!view || !tocFlat.length) return
+  const i = tocFlat.findIndex(t => t.href === tocHere)
+  const j = i < 0 ? (dir > 0 ? 0 : -1) : i + dir
+  if (j < 0 || j >= tocFlat.length) return
+  view.goTo(tocFlat[j].href).catch(console.error)
+}
+
 function buildToc(book) {
   const nav = $('#toc'); nav.innerHTML = ''
+  tocFlat = tocList(book.toc).filter(t => t.href); tocHere = null
   for (const it of tocList(book.toc)) {
     const a = document.createElement('a')
     a.textContent = it.label || '—'
@@ -71,6 +83,7 @@ function relocate({ detail }) {
   $('#bar i').style.width = (fraction * 100).toFixed(2) + '%'
   const pct = Math.round(fraction * 100) + '%'
   const label = tocItem?.label?.trim() ?? ''
+  tocHere = tocItem?.href ?? null
   $('#where').textContent = (label ? label + ' · ' : '') + pct
   $('#where').title = label                  // v3 leftover 2: a long chapter ends in an ellipsis; the full name on hover
   for (const a of document.querySelectorAll('#toc a')) a.classList.toggle('here', a.dataset.href === tocItem?.href)
@@ -97,6 +110,8 @@ function keys(e) {
   }
   else if (['ArrowLeft', 'PageUp', 'h'].includes(e.key)) view?.goLeft()
   else if (['ArrowRight', 'PageDown', 'l'].includes(e.key)) { e.preventDefault(); view?.goRight() }
+  else if (['ArrowDown', 'j'].includes(e.key)) { e.preventDefault(); chapterStep(1) }    // v32: next chapter
+  else if (['ArrowUp', 'k'].includes(e.key)) { e.preventDefault(); chapterStep(-1) }     // v32: previous chapter
 }
 
 async function open(file, name, bookKey, lastCfi, startIndex) {
