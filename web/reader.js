@@ -346,10 +346,12 @@ function pageWheel(e) {
   if (!view || e.ctrlKey || e.target?.closest?.('#toc,#settings,select,.fl-list')) return
   e.preventDefault()
   const d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? 400 : 1)
+  pressLog.push(`${new Date().toISOString().slice(11, 23)} wheel ${e.deltaY.toFixed(1)}/${e.deltaX.toFixed(1)} m${e.deltaMode}`); if (pressLog.length > 10) pressLog.shift()
+  if (!d) return                                                // v41: an empty event (a gesture's start) is no notch
   const fresh = !wheelIdle                                      // v38: the first notch after a still moment turns at once
   clearTimeout(wheelIdle); wheelIdle = setTimeout(() => { wheelSum = 0; wheelIdle = 0 }, 300)
   wheelSum += d
-  if (!d || (!fresh && Math.abs(wheelSum) < WHEEL_STEP) || performance.now() - wheelLast < WHEEL_GAP) return
+  if ((!fresh && Math.abs(wheelSum) < WHEEL_STEP) || performance.now() - wheelLast < WHEEL_GAP) return
   const fwd = wheelSum > 0
   wheelSum = 0; wheelLast = performance.now()
   fwd ? view.next() : view.prev()
