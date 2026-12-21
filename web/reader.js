@@ -316,7 +316,8 @@ const DOUBLE_MS = () => window.mantraDoubleMs || 500          // the Mac's own d
 let clickTimer = 0, downAt = null
 const CONTROL = 'a,button,input,select,textarea,label,summary,[role=button],[contenteditable]'
 // v27: a click that only clears a selection left on the page does not toggle either
-function pageDown(e) { if (mode === 'book' && e.detail > 1) e.preventDefault()   // v37: quick clicks turn pages, never select a word
+function pageDown(e) { pressLog.push(`${new Date().toISOString().slice(11, 23)} BOOK-DOC ${e.button} ${Math.round(e.clientX)},${Math.round(e.clientY)} ${e.target?.tagName}`); if (pressLog.length > 10) pressLog.shift()
+  if (mode === 'book' && e.detail > 1) e.preventDefault()   // v37: quick clicks turn pages, never select a word
   downAt = { x: e.screenX, y: e.screenY, sel: !!e.target?.ownerDocument?.getSelection?.()?.toString().trim() } }
 function pageClick(e) {
   if (e.button !== 0 || (e.detail > 1 && mode !== 'book') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
@@ -332,6 +333,7 @@ function pageClick(e) {
 }
 // v37: the right button = the page before (no menu)
 function pageBack(e) {
+  pressLog.push(`${new Date().toISOString().slice(11, 23)} BOOK-DOC contextmenu`)
   if (e.target?.closest?.(CONTROL)) return
   e.preventDefault(); clearTimeout(clickTimer); view?.prev()
 }
