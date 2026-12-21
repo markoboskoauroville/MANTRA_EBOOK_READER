@@ -57,7 +57,15 @@ let tocFlat = [], tocHere = null              // v32: the contents as one list, 
 // v32: Down = the next chapter of the contents, Up = the previous one (Left / Right stay page by page)
 // v33: the footer is in one of two modes; reading aloud from BOOK moves it to AUDIO, BOOK stops the voice
 let mode = localStorage.footMode === 'audio' ? 'audio' : 'book'
-const modeLog = []                                  // v38: who changed the mode, for the door's /state
+const modeLog = []
+// v39: the last presses on the window's own page (not the book), for the door's /state: what a click really reached
+const pressLog = []
+document.addEventListener('mousedown', e => {
+  const t = e.target, d = t?.tagName ? t.tagName.toLowerCase() + (t.id ? '#' + t.id : '') + (t.className && typeof t.className === 'string' ? '.' + t.className.trim().split(/\s+/).join('.') : '') : String(t)
+  const top = document.elementFromPoint(e.clientX, e.clientY)
+  pressLog.push(`${new Date().toISOString().slice(11, 23)} ${Math.round(e.clientX)},${Math.round(e.clientY)} ${d} top=${top?.tagName?.toLowerCase()}${top?.id ? '#' + top.id : ''} vh=${innerHeight}`)
+  if (pressLog.length > 10) pressLog.shift()
+}, true)                                  // v38: who changed the mode, for the door's /state
 function setMode(m, why = '') {
   if (m !== 'book' && m !== 'audio') return false
   modeLog.push(new Date().toISOString().slice(11, 23) + ' ' + m + ' ' + why); if (modeLog.length > 12) modeLog.shift()
@@ -371,7 +379,7 @@ window.mantraDoor = {
   state() {
     const loc = view?.lastLocation
     return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? -1) + 1,
-             pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), mode, mode_log: modeLog, ...doorState() }
+             pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), mode, mode_log: modeLog, presses: pressLog, ...doorState() }
   },
   play() { if (!doorState().playing) readGo(); return true },
   pause() { if (doorState().playing) readToggle(); return true },
