@@ -111,11 +111,42 @@ export function order(lines, x0, x1, depth = 0) {
 // band across the page first, then the gutter between columns, top to bottom inside each.
 const CAPTION = /^\(?\s*(?:fig(?:ure)?\.?\s*)?(\d{1,2}\.\d{1,3}[a-z]?)\)?\s*/i
 
-function pieces(lines, mh) {
+// v44 (Marko's poster of 23.12.2026: "it reads from one column to the other and coming back to the first"): columns set so
+// close that their lines touch leave no empty strip between them, and Vision joins two neighbours with an ordinary word gap.
+// What still shows the column is its LEFT EDGE: many lines start there, and the lines on its left end there. An edge is
+// { x, y0, y1 }: where it is, and from which to which height its column runs. Only columns of running text count (20 letters
+// a line), not a figure's labels or the cells of a table.
+function columnEdges(lines, mh) {
+  const ls = lines.filter(l => l.words?.length).sort((a, b) => a.x - b.x), out = []
+  if (ls.length < 10) return out
+  const mid = l => l.y + l.h / 2, isText = a => median(a.map(l => l.t.length)) >= 20
+  for (let i = 0; i < ls.length;) {
+    const own = ls.filter((l, k) => k >= i && l.x - ls[i].x <= mh)               // the lines that start here
+    const x = ls[i].x, y0 = Math.min(...own.map(mid)), y1 = Math.max(...own.map(mid))
+    const left = ls.filter(l => l.x < x - mh * 2 && mid(l) >= y0 && mid(l) <= y1)
+    const over = left.filter(l => l.x + l.w > x + mh * 0.5).length, end = left.length - over
+    if (own.length >= 5 && end >= 5 && over <= end * 0.25 && isText(own) && isText(left)) { out.push({ x, y0, y1 }); i += own.length } else i++
+  }
+  return out
+}
+
+function pieces(lines, mh, edges = []) {
   const out = []
+  const starts = lines.map(l => l.x)
+  const at = (e, w) => w.x > e.x - mh * 0.3 && w.x < e.x + mh * 0.6
+  const beside = (e, my) => {
+    const near = lines.filter(n => n.words?.length && Math.abs(n.y + n.h / 2 - my) < mh * 2)
+    return near.some(n => n.x > e.x - mh * 0.3 && n.x <= e.x + mh) && !near.some(n => n.x < e.x - mh * 2 && n.x + n.w > e.x + mh * 0.6 && !n.words.some(w => at(e, w)))
+  }
   for (const l of lines) {
     const ws = l.words || []
     if (!ws.length) continue
+    // v44: a line that starts where other lines start, and has a word exactly on the edge of a column running beside it, is
+    // two lines joined. In a paragraph as wide as the page a word can stand there by chance: then the lines right above or
+    // below run over the edge too, with no word on it, and nothing is cut
+    const my = l.y + l.h / 2, lined = starts.filter(x => Math.abs(x - l.x) < mh * 0.5).length >= 4
+    const cuts = !lined ? [] : edges.filter(e => l.x < e.x - mh * 2 && my >= e.y0 && my <= e.y1 && beside(e, my))
+    const onEdge = w => cuts.some(e => at(e, w))
     let cur = [ws[0]]
     const push = () => {
       const x0 = Math.min(...cur.map(w => w.x)), y0 = Math.min(...cur.map(w => w.y))
@@ -124,7 +155,7 @@ function pieces(lines, mh) {
     }
     for (let k = 1; k < ws.length; k++) {
       const a = ws[k - 1], b = ws[k]
-      if (b.x - (a.x + a.w) > Math.max(mh * 1.15, l.h * 1.15)) { push(); cur = [b] } else cur.push(b)
+      if (b.x - (a.x + a.w) > Math.max(mh * 1.15, l.h * 1.15) || onEdge(b)) { push(); cur = [b] } else cur.push(b)
     }
     push()
   }
@@ -244,27 +275,32 @@ function bands(bs, mh) {
   return out
 }
 
-function xycut(bs, mh, depth = 0) {
+function xycut(bs, mh, edges = [], depth = 0) {
   if (bs.length <= 1 || depth > 12) return bs
   const ys = [...bs].sort((a, b) => a.y - b.y)
   // 1. a wide empty band across everything: top part first
   let reach = ys[0].y1
   for (let k = 1; k < ys.length; k++) {
-    if (ys[k].y - reach > mh * 2.2) return [...xycut(ys.slice(0, k), mh, depth + 1), ...xycut(ys.slice(k), mh, depth + 1)]
+    if (ys[k].y - reach > mh * 2.2) return [...xycut(ys.slice(0, k), mh, edges, depth + 1), ...xycut(ys.slice(k), mh, edges, depth + 1)]
     reach = Math.max(reach, ys[k].y1)
   }
   // 2. a gutter: an x where no block lies, with text on both sides; a block across it (a title) cuts the band
   const xs = [...bs].sort((a, b) => a.x - b.x)
   let right = xs[0].x1
   for (let k = 1; k < xs.length; k++) {
-    if (xs[k].x - right > mh * 0.8) return [...xycut(xs.slice(0, k), mh, depth + 1), ...xycut(xs.slice(k), mh, depth + 1)]
+    if (xs[k].x - right > mh * 0.8) return [...xycut(xs.slice(0, k), mh, edges, depth + 1), ...xycut(xs.slice(k), mh, edges, depth + 1)]
     right = Math.max(right, xs[k].x1)
+  }
+  // 2b. v44: no empty strip, but the left edge of a column, and no block runs over it
+  for (const e of edges) {
+    const isR = b => b.x > e.x - mh * 0.3, L = bs.filter(b => !isR(b)), R = bs.filter(isR)
+    if (L.length && R.length && L.every(b => b.x1 < e.x + mh * 0.5)) return [...xycut(L, mh, edges, depth + 1), ...xycut(R, mh, edges, depth + 1)]
   }
   // 3. a block that spans the others (a title over columns): it and what is above it first, then the rest
   for (let k = 1; k < ys.length; k++) {
     const above = ys.slice(0, k), below = ys.slice(k)
     if (Math.max(...above.map(b => b.y1)) <= Math.min(...below.map(b => b.y)) + mh * 0.3)
-      return [...xycut(above, mh, depth + 1), ...xycut(below, mh, depth + 1)]
+      return [...xycut(above, mh, edges, depth + 1), ...xycut(below, mh, edges, depth + 1)]
   }
   return ys
 }
@@ -273,11 +309,18 @@ function xycut(bs, mh, depth = 0) {
 export function readingOrder(page, kept) {
   const mh = median(kept.map(l => l.h)) || 20
   // a loose letter or two ("b", "a)") beside a list is its marker, never a line of its own (it broke the list on p. 59)
-  const bs = blocks(pieces(kept, mh).filter(p => !/^[\p{L}][.)]?$/u.test(p.t.trim())), mh)
+  const edges = columnEdges(kept, mh)
+  const bs = blocks(pieces(kept, mh, edges).filter(p => !/^[\p{L}][.)]?$/u.test(p.t.trim())), mh)
+  // v44: on a page of columns, the band above all of them, clear of everything below it, is the page's header: what stands on
+  // the row of its title is a title too ("DUO - 2 configurations in 1" and "Solo" beside "Sound Life"), not a figure's label (a
+  // drawing at the top has labels on other rows too: then none of them is a title)
+  const head = edges.length ? bands(bs, mh)[0] : [], loose = head.filter(b => b.label && b.letters)
+  const titled = b => head.some(h => h.heading && Math.min(b.y1, h.y1) - Math.max(b.y, h.y) > (b.y1 - b.y) * 0.3)
+  if (loose.every(titled) && head.every(b => edges.every(e => b.y1 < e.y0))) for (const b of loose) b.label = false
   // the page in wide bands first; in each band the text, and its captions after it (body text flows first)
   const read = []
   for (const band of bands(bs.filter(b => !b.label), mh)) {
-    const o = xycut(band, mh)
+    const o = xycut(band, mh, edges)
     read.push(...o.filter(b => !b.caption), ...o.filter(b => b.caption))
   }
   const out = []

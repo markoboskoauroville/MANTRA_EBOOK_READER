@@ -94,6 +94,8 @@ final class Door {
         func pageCall(_ js: String) { page(js) { r in withState(["ok": (r as? Bool) ?? false]) } }
         switch (method, path) {
         case ("GET", "/state"), ("GET", "/status"), ("GET", "/health"): withState()
+        case ("GET", "/text"):      // v44: the open page in reading order, one entry per paragraph
+            page("window.mantraDoor.text()") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "no page is open"]) }
         case ("GET", "/devices"): done(["ok": true, "devices": au.devices(), "device": au.deviceName])
         case ("POST", "/open"):
             guard let p = a["path"] as? String, FileManager.default.fileExists(atPath: (p as NSString).expandingTildeInPath)
@@ -137,7 +139,7 @@ final class Door {
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /state /devices; POST /open {path} /play /pause /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /device {name} /strip {db, mute} /menu {name}"])
+            done(["ok": false, "message": "GET /state /text /devices; POST /open {path} /play /pause /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 

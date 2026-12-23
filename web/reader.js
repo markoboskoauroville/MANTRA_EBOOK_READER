@@ -392,6 +392,11 @@ window.mantraDoor = {
     return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? -1) + 1,
              pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), mode, mode_log: modeLog, presses: pressLog, ...doorState() }
   },
+  // v44: the open page as it is read, one entry per paragraph (tests: the reading order without looking at the screen)
+  text() {
+    const c = view?.renderer?.getContents?.()?.[0]
+    return c ? { ok: true, page: c.index + 1, text: (c.doc.querySelector('svg.scan') ?? c.doc.body).textContent.split('\n').map(s => s.trim()).filter(Boolean) } : null
+  },
   play() { if (!doorState().playing) readGo(); return true },
   pause() { if (doorState().playing) readToggle(); return true },
   next() { view?.next(); return !!view },
