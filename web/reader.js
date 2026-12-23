@@ -4,7 +4,7 @@
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './foliate/view.js'
 import { makeScanBook } from './scan.js'
-import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice } from './speech.js'
+import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed } from './speech.js'
 import { startOutStrip, openOut } from './outstrip.js'
 import { flatSelect, closeAll } from './flatselect.js'
 
@@ -132,6 +132,7 @@ function keys(e) {
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return
   if (e.key === 'r' || e.key === 'a') { setMode(e.key === 'r' ? 'book' : 'audio', 'key'); return }   // v42: R = READ, A = AUDIO
+  else if (mode === 'audio' && (e.key === '-' || e.key === '+' || e.key === '=')) stepSpeed(e.key === '-' ? -1 : 1)   // v45
   else if (e.key === '[') readStep(-1)
   else if (e.key === ']') readStep(1)
   else if (e.key === 'Escape') {
@@ -288,6 +289,7 @@ window.mantraMenu = async name => {
   closeAll()
   if (name === 'close') return true
   if (name === 'out') { await openOut(); return true }
+  if (name === 'speed') { setMode('audio', 'door'); openSpeed(); return true }
   const ids = { voice: '#voiceSel', edge: '#edgeSel', ocr: '#ocrLang' }
   if (!ids[name]) return false
   settings(true); await new Promise(r => setTimeout(r, 700))
@@ -406,4 +408,6 @@ window.mantraDoor = {
   goto(n) { if (!view) return false; view.goTo(Math.max(0, (n | 0) - 1)); return true },
   engine(e) { return setEngine(e) },
   voice(v) { return setVoice(v) },
+  speed(v) { return setSpeed(v) },
+  stepSpeed(d) { return stepSpeed(d) },
 }

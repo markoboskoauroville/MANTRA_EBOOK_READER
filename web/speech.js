@@ -9,14 +9,14 @@
 // Word timing (MANTRA_MANIFEST modules/word-timing.md): match by POSITION, never by text; never scale by the speed.
 // v4: on a scanned page (scan.js, page view) the same ranges light boxes drawn over the picture instead (scanLight).
 import { scanLight } from './scan.js'
-import { flatSelect } from './flatselect.js'
+import { flatSelect, flatList } from './flatselect.js'
+import { SPEEDS, onScale, label, next } from './speeds.js'
 
 const $ = s => document.querySelector(s)
 const native = window.webkit?.messageHandlers?.speech
 const ask = m => native ? native.postMessage(m) : Promise.resolve({ ok: false, error: 'Reading aloud works in the app.' })
 
 const BLOCKS = 'p,div,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,dd,dt,figcaption,pre,section,article,tr,caption,header,footer,aside'
-const SPEEDS = [0.8, 0.9, 1, 1.1, 1.2, 1.4, 1.6]
 const MAX = 900                                   // a sentence longer than this is read in parts, cut at a word
 
 let getView = () => null, getBook = () => '', savePlace = () => {}
@@ -287,11 +287,13 @@ function ahead(i) {
   if (st.edgeBack) return                         // v43: LOCAL stands in for one sentence; nothing LOCAL is made ahead
   // v29: EDGE ahead by length, not by count: about 25 s of speech (400 letters), at most 12 sentences. Edge now takes 6-9 s
   // a clip; 4 short index entries (1.5 s each) were less than that and left 4-6 s silences
+  // v45: at 4x the same text is over in a quarter of the time, so more of it is made ahead
+  const fast = Math.max(1, Math.ceil(prefs.speed))
   let k = 1
   if (prefs.engine === 'edge') {
-    for (let chars = 0; k <= 12 && i + k < st.sents.length && chars < 400; k++) { make(i + k); chars += st.sents[i + k].text.length }
+    for (let chars = 0; k <= 12 * fast && i + k < st.sents.length && chars < 400 * fast; k++) { make(i + k); chars += st.sents[i + k].text.length }
   } else {
-    const n = prefs.engine === 'local' ? aheadLocal : 2
+    const n = (prefs.engine === 'local' ? aheadLocal : 2) * fast
     for (; k <= n && i + k < st.sents.length; k++) make(i + k)
   }
   if (i + k >= st.sents.length - 1) warmNext()
@@ -402,7 +404,7 @@ async function playAt(i) {
     audio.playbackRate = prefs.speed
   }
   const doc = st.doc
-  audio.onended = () => { if (st.idx === i && st.doc === doc && st.playing && my === st.token) playAt(i + 1) }
+  audio.onended = () => { clipDone(i, my); if (st.idx === i && st.doc === doc && st.playing && my === st.token) playAt(i + 1) }
   st.loaded = true; st.clipOf = { doc, i }
   if (!st.playing) return                       // paused while it was being made: Space plays it
   try { await audio.play() } catch (e) { if (my === st.token) return failed({ error: 'The sound could not start: ' + e.message }) }
@@ -411,7 +413,16 @@ async function playAt(i) {
     console.log(`[speech] Play -> sound ${st.p2s} ms (${st.p2sFrom})`)
   }
   ev('sound', `${r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made ' + took.toFixed(1) + ' s'}`)
+  st.clip = { t0: performance.now(), speed: prefs.speed, late: 0 }
   tick(my)
+}
+
+// v45: the last whole clip, measured, for the door: its seconds by the wall clock, and how late a word was lit at worst
+function clipDone(i, my) {
+  const c = st.clip
+  if (!c || my !== st.token) return
+  st.lastClip = { page: st.section + 1, sentence: i, speed: c.speed, seconds: +((performance.now() - c.t0) / 1000).toFixed(3),
+                  words: st.marks.length, lit: st.w + 1, word_late_ms: Math.round(c.late) }
 }
 
 // the word whose start the playhead has passed, by position (never by its letters)
@@ -422,6 +433,7 @@ function tick(my) {
   while (w + 1 < st.marks.length && st.marks[w + 1].t <= t) w++
   if (w !== st.w && w >= 0) {
     st.w = w
+    if (st.clip) st.clip.late = Math.max(st.clip.late, (t - st.marks[w].t) / prefs.speed * 1000)
     const m = st.marks[w], r = range(m.a, m.b)
     light('mantra-word', r)
     follow(r)
@@ -465,7 +477,7 @@ function stop(msg, why) {
 
 export function toggle() {
   if (st.playing) {                     // pause: the sentence band stays, softly; Space again goes on from here
-    ev('pause'); noteStop(); st.playing = false; st.waiting = false; audio.pause(); paint(); return
+    ev('pause'); noteStop(); st.playing = false; st.clip = null; st.waiting = false; audio.pause(); paint(); return
   }
   if (!getView()) return say('Open a book first.')
   st.asked = performance.now(); st.p2s = null; st.p2sFrom = 'resume'           // v19 (R6): Play -> sound, measured here, given to the door
@@ -599,7 +611,8 @@ function paint() {
   const b = $('#readBtn')
   b.classList.toggle('on', st.playing)
   b.setAttribute('aria-label', st.playing ? 'pause reading' : 'read aloud')
-  $('#speedBtn').textContent = prefs.speed.toFixed(1) + '×'
+  $('#speedNow').textContent = label(prefs.speed)
+  $('#slower').classList.toggle('end', prefs.speed === SPEEDS[0]); $('#faster').classList.toggle('end', prefs.speed === SPEEDS.at(-1))
   const noKey = !status.keys.count
   for (const e of document.querySelectorAll('[data-engine]')) {
     e.classList.toggle('chosen', e.dataset.engine === prefs.engine)
@@ -643,10 +656,16 @@ function setPref(k, v, quiet) {
   const restart = !quiet && st.playing && (k === 'engine' || k === 'voice' || k === 'model' || (k === 'edgeVoice' && prefs.engine === 'edge'))
   prefs[k] = v
   ask({ type: 'setPrefs', prefs })
-  if (k === 'speed') audio.playbackRate = v
+  if (k === 'speed') { audio.playbackRate = v; st.clip = null; if (st.playing && st.loaded) ahead(st.idx) }   // v45: faster needs more made ahead
   paint()
   if (restart) playAt(st.idx)
 }
+
+// v45: the speed, step by step or from the one menu with the whole scale
+let speedMenu = null
+export function openSpeed() { speedMenu.open(SPEEDS.map(s => ({ label: label(s), value: s, on: s === prefs.speed })), s => setPref('speed', s)) }
+export function stepSpeed(d) { setPref('speed', next(prefs.speed, d)); return true }
+export function setSpeed(v) { const s = onScale(v); if (s == null) return false; setPref('speed', s); return true }
 
 async function refresh() {
   const s = await ask({ type: 'status' })
@@ -664,7 +683,10 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   $('#readBtn').onclick = toggle
   $('#prevSent').onclick = () => step(-1)
   $('#nextSent').onclick = () => step(1)
-  $('#speedBtn').onclick = () => setPref('speed', SPEEDS[(SPEEDS.indexOf(prefs.speed) + 1) % SPEEDS.length] ?? 1)
+  speedMenu = flatList($('#speedWrap'), $('#speedBtn'))
+  $('#speedBtn').onclick = e => { e.stopPropagation(); speedMenu.shown ? speedMenu.close() : openSpeed() }
+  $('#slower').onclick = () => stepSpeed(-1)
+  $('#faster').onclick = () => stepSpeed(1)
   for (const e of document.querySelectorAll('[data-engine]')) e.onclick = () => setPref('engine', e.dataset.engine)
   for (const e of document.querySelectorAll('[data-model]')) e.onclick = () => setPref('model', e.dataset.model)
   $('#voiceSel').onchange = e => setPref('voice', e.target.value)
@@ -680,7 +702,7 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   window.mantraRead = { toggle, settings, step, start }
   const p = await ask({ type: 'getPrefs' })
   if (p?.prefs) prefs = { ...prefs, ...p.prefs }
-  if (!SPEEDS.includes(prefs.speed)) prefs.speed = 1
+  prefs.speed = onScale(prefs.speed) ?? 1
   await refresh()
 }
 
@@ -701,6 +723,6 @@ async function sample() {
 }
 
 // v9 (R9): for the API door (reader.js window.mantraDoor)
-export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, speed: prefs.speed, sentence: st.idx, play_to_sound_ms: st.p2s ?? null, play_from: st.p2sFrom ?? null, events: events.slice(-30) } }
+export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: prefs.model, speed: prefs.speed, sentence: st.idx, last_clip: st.lastClip ?? null, play_to_sound_ms: st.p2s ?? null, play_from: st.p2sFrom ?? null, events: events.slice(-30) } }
 export function setEngine(e) { if (!['live', 'local', 'edge'].includes(e)) return false; setPref('engine', e); return true }
 export function setVoice(v) { if (!v) return false; setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', v); return true }

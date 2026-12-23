@@ -44,6 +44,13 @@
   #readBtn:hover{box-shadow:0 0 18px #e9853b55}
   .rk{font:600 13px var(--mono);color:var(--mu);cursor:pointer;padding:4px 2px;user-select:none}
   .rk:hover{color:var(--ac2)}
+  /* v45: − speed + ; the speed itself opens the scale (flatselect.js) */
+  #speedWrap{position:relative;display:inline-flex;align-items:center;gap:4px}
+  #slower,#faster{padding:4px 7px}
+  #speedBtn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:50px;white-space:nowrap}
+  #speedBtn.open{color:#fff}
+  #speedBtn .fl-chev{font-size:10px}
+  #speedWrap .rk.end{opacity:.35;cursor:default}
   .eng{font:600 11px var(--mono);letter-spacing:.14em;padding:4px 9px;border-radius:999px;border:1px solid #ffffff55;color:#fff;cursor:pointer;user-select:none}
   .eng.chosen{color:#33D17A;border-color:#33D17A}
   .eng.off{opacity:.38}
@@ -69,6 +76,7 @@
   .fl-btn:hover,.fl-btn.open{color:#fff}
   .fl-list{position:absolute;top:calc(100% + 6px);left:0;min-width:220px;max-height:50vh;overflow:auto;background:#1e1a16;border:1px solid var(--ln);border-radius:6px;padding:4px 0;z-index:60;display:none;text-transform:none;letter-spacing:0}
   #outWrap .fl-list{left:auto;right:0}
+  #speedWrap .fl-list{min-width:104px;max-height:70vh}
   .fl-list.show{display:block}
   .fl-list.up{top:auto;bottom:calc(100% + 6px)}
   .fl-list div{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 8px;font:12.5px var(--sans);color:var(--ink);white-space:nowrap;cursor:pointer}
@@ -139,7 +147,7 @@
     <button id="readBtn" aria-label="read aloud" title="Read aloud (Space)"><i></i></button>
     <a class="rk" id="prevSent" title="previous sentence ( [ )">⏮</a>
     <a class="rk" id="nextSent" title="next sentence ( ] )">⏭</a>
-    <a class="rk" id="speedBtn" title="speed">1.0×</a>
+    <span id="speedWrap"><a class="rk" id="slower" title="slower ( - )">−</a><a class="rk" id="speedBtn" title="reading speed: the whole scale"><span id="speedNow">1.0×</span><span class="fl-chev">⌄</span></a><a class="rk" id="faster" title="faster ( + )">+</a></span>
     <span class="eng" data-engine="live">LIVE</span>
     <span class="eng" data-engine="local">LOCAL</span>
     <span class="eng" data-engine="edge">EDGE</span>

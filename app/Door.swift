@@ -7,6 +7,7 @@
 //   POST /open {path}           a book (any kind the reader opens)
 //   POST /play, /pause, /next, /prev (a page), /goto {page} (1-based)
 //   POST /engine {engine: live|local|edge}, /voice {voice}
+//   POST /speed {speed: 0.8 to 4, on the scale of web/speeds.js} or {step: 1 | -1}   (v45)
 //   POST /device {name}         output device by name or uid; "" or "default" = the Mac's default
 //   POST /strip {db?, mute?}    the output strip's volume (dB, -60 = off) and mute
 import Foundation
@@ -124,14 +125,19 @@ final class Door {
         case ("POST", "/voice"):
             guard let v = a["voice"] as? String, !v.isEmpty else { return done(["ok": false, "message": "voice is required"]) }
             pageCall("window.mantraDoor.voice(\(Door.js(v)))")
+        case ("POST", "/speed"):        // v45
+            func num(_ k: String) -> Double? { (a[k] as? NSNumber)?.doubleValue ?? (a[k] as? String).flatMap(Double.init) }
+            if let s = num("step"), s != 0 { return pageCall("window.mantraDoor.stepSpeed(\(s > 0 ? 1 : -1))") }
+            guard let v = num("speed"), v.isFinite else { return done(["ok": false, "message": "speed (0.8 to 4, on the scale) or step (1 | -1) is required"]) }
+            pageCall("window.mantraDoor.speed(\(v))")
         case ("POST", "/device"):
             let n = (a["name"] as? String) ?? (a["device"] as? String) ?? ""
             guard au.setDevice(n) else { return done(["ok": false, "message": "no such output; GET /devices lists them", "devices": au.devices()]) }
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
-        case ("POST", "/menu"):     // v14: open a flat menu (out | voice | edge | ocr | close) for a picture of it OPEN
+        case ("POST", "/menu"):     // v14: open a flat menu (out | speed | voice | edge | ocr | close) for a picture of it OPEN
             let n = ((a["name"] as? String) ?? "").lowercased()
-            guard ["out", "voice", "edge", "ocr", "close"].contains(n) else { return done(["ok": false, "message": "name: out, voice, edge, ocr or close"]) }
+            guard ["out", "speed", "voice", "edge", "ocr", "close"].contains(n) else { return done(["ok": false, "message": "name: out, speed, voice, edge, ocr or close"]) }
             reader?.webView.evaluateJavaScript("window.mantraMenu && window.mantraMenu(\(Door.js(n)))", completionHandler: nil)
             done(["ok": true, "menu": n])
         case ("POST", "/strip"):
@@ -139,7 +145,7 @@ final class Door {
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /state /text /devices; POST /open {path} /play /pause /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /device {name} /strip {db, mute} /menu {name}"])
+            done(["ok": false, "message": "GET /state /text /devices; POST /open {path} /play /pause /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 

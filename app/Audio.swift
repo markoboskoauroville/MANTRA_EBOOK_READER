@@ -187,7 +187,7 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
         guard let f = load(URL(fileURLWithPath: p)) else { return "the clip could not be opened" }
         stopEngine()
         file = f; path = p
-        pitch.rate = max(0.5, min(2, rate))
+        pitch.rate = max(0.5, min(4, rate))          // v45: up to 4x
         schedule(f, from: 0)
         do { try startEngine() } catch { return "the output device would not start: \(error.localizedDescription)" }
         player.play(); playing = true
@@ -197,7 +197,7 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
     func pause() { guard playing else { return }; player.pause(); playing = false; push(ended: false) }
     func resume() { guard !playing, file != nil else { return }; try? startEngine(); player.play(); playing = true; startClock() }
     func stop() { token += 1; playing = false; stopEngine(); file = nil; path = "" }
-    func setRate(_ r: Float) { pitch.rate = max(0.5, min(2, r)) }
+    func setRate(_ r: Float) { pitch.rate = max(0.5, min(4, r)) }
 
     private func startClock() {
         timer?.invalidate()
