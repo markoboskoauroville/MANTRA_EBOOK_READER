@@ -366,6 +366,9 @@ export function layout(page, neighbours = []) {
   return { words, dropped, labels, lines: lines.length }
 }
 
+// v52: the words as plain text, a caption as it is printed
+export const printed = words => words.map(w => (w.p ?? w.say) + w.sep).join('').trim()
+
 // ---------- the two views ----------
 const STYLE_PAGE = `
   html, body { margin: 0 !important; padding: 0 !important; }
@@ -409,11 +412,14 @@ export function textHTML({ words, lang, n }) {
 // image(i) -> a URL of the page picture (blob)
 export function makeScanBook({ count, title, lang, view, getPage, peek, image }) {
   const urls = new Map()
-  const html = async i => {
+  const read = async i => {
     const page = await getPage(i)
     if (!page) throw new Error(`page ${i + 1} could not be read`)
     const near = (await Promise.all([i - 2, i - 1, i + 1, i + 2].filter(k => k >= 0 && k < count).map(peek))).filter(Boolean)
-    const { words } = layout(page, near)
+    return { page, words: layout(page, near).words }
+  }
+  const html = async i => {
+    const { page, words } = await read(i)
     return view === 'text' ? textHTML({ words, lang, n: i + 1 })
       : pageHTML({ page, words, img: await image(i), lang, n: i + 1 })
   }
@@ -429,6 +435,7 @@ export function makeScanBook({ count, title, lang, view, getPage, peek, image })
   }))
   return {
     scanned: true,
+    pageText: async i => printed((await read(i)).words),      // v52: the drawer's Copy text
     metadata: { title, language: lang },
     rendition: { layout: 'reflowable' },
     dir: 'ltr',

@@ -4,7 +4,7 @@
 // Built on this Mac by build.sh (his word 25.12.2026).
 import AppKit
 
-let VERSION = 51
+let VERSION = 52
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func bigger(_ s: Any?) { reader.font(+10) }
     @objc func smaller(_ s: Any?) { reader.font(-10) }
     @objc func contents(_ s: Any?) { reader.js("document.getElementById('tocLink').click()") }
+    @objc func pages(_ s: Any?) { reader.js("document.getElementById('pagesLink').click()") }
     @objc func readAloud(_ s: Any?) { reader.js("window.mantraRead?.toggle()") }
     @objc func settings(_ s: Any?) { reader.js("window.mantraRead?.settings()") }
     @objc func checkUpdate(_ s: Any?) { Updater.checkAtStart(delay: 0, manual: true) }
@@ -114,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item(edit, "Paste", #selector(NSText.paste(_:)), "v")
         item(edit, "Select All", #selector(NSText.selectAll(_:)), "a")
         let view = NSMenu(title: "View")
+        item(view, "Page Thumbnails", #selector(pages(_:)), "2", [.command, .option])   // v52: Preview's own key
         item(view, "Contents", #selector(contents(_:)), "t")
         item(view, "Bigger Text", #selector(bigger(_:)), "+")
         item(view, "Smaller Text", #selector(smaller(_:)), "-")

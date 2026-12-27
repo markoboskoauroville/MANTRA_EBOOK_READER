@@ -45,7 +45,7 @@ final class ScanBook {
         let ext = url.pathExtension.lowercased()
         if isDir.boolValue {
             images = Scan.pictures(in: url)
-        } else if ext == "zip" {
+        } else if ext == "zip" || ext == "cbz" {        // v52: a comic's pages, for the drawer
             let out = bookDir.appendingPathComponent("pages")
             if Scan.pictures(in: out).isEmpty {
                 try? FileManager.default.removeItem(at: out)
@@ -147,6 +147,35 @@ final class ScanBook {
     func jpeg(_ i: Int) -> Data? {
         guard let cg = picture(i) else { return nil }
         return NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.82])
+    }
+
+    // MARK: v52 (ER3b): the drawer of page pictures
+    private lazy var small: PDFDocument? = pdf == nil ? nil : PDFDocument(url: url)     // its own copy: never waits for the OCR's
+    private let smallLock = NSLock()
+    /// a small picture of page i as a data address
+    func thumb(_ i: Int) -> String? {
+        guard i >= 0, i < count else { return nil }
+        var cg: CGImage?
+        if pdf != nil {
+            smallLock.lock(); defer { smallLock.unlock() }
+            cg = small?.page(at: i)?.thumbnail(of: NSSize(width: 336, height: 336), for: .cropBox).cgImage(forProposedRect: nil, context: nil, hints: nil)
+        } else if let src = CGImageSourceCreateWithURL(images[i] as CFURL, nil) {
+            cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                              kCGImageSourceThumbnailMaxPixelSize: 336] as [CFString: Any] as CFDictionary)
+        }
+        guard let cg, let d = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return nil }
+        return "data:image/jpeg;base64," + d.base64EncodedString()
+    }
+    /// a page of a book that is not open as a scan: { text } as the PDF has it, or { page } from the OCR (kept, as every scan)
+    func plainText(_ i: Int) -> [String: Any] {
+        guard i >= 0, i < count else { return [:] }
+        if pdf != nil {
+            smallLock.lock(); let t = small?.page(at: i)?.string ?? ""; smallLock.unlock()
+            if t.trimmingCharacters(in: .whitespacesAndNewlines).count >= 20 { return ["text": t] }
+        }
+        if !FileManager.default.fileExists(atPath: file(i).path) { autoreleasepool { recognise(i) } }
+        guard let d = try? Data(contentsOf: file(i)), let j = try? JSONSerialization.jsonObject(with: d) else { return [:] }
+        return ["page": j]
     }
 
     // MARK: recognising one page
@@ -297,7 +326,19 @@ final class Scan: NSObject, WKScriptMessageHandlerWithReply {
                 "unsupported": Scan.unsupported, "place": place]
     }
 
-    func close() { book?.stop(); book = nil }
+    func close() { book?.stop(); book = nil; plain = nil }
+
+    // v52 (ER3b): a PDF with text or a comic, which foliate-js shows, opened here too the first time the drawer asks for it
+    var plain: URL? { didSet { sideLock.lock(); side = nil; sideLock.unlock() } }
+    private var side: ScanBook?
+    private let sideLock = NSLock()
+    private func pagesBook(_ url: URL?, _ open: ScanBook?) -> ScanBook? {
+        if let open { return open }
+        guard let url, ["pdf", "cbz"].contains(url.pathExtension.lowercased()) else { return nil }
+        sideLock.lock(); defer { sideLock.unlock() }
+        if side?.url != url { side = ScanBook(url: url, token: "", lang: d.string(forKey: "ocrLang:" + url.path) ?? "auto", cacheRoot: cacheRoot) }
+        return side
+    }
 
     private func progress(_ n: Int, _ total: Int) {
         guard book != nil else { return }
@@ -315,8 +356,15 @@ final class Scan: NSObject, WKScriptMessageHandlerWithReply {
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard let body = m.body as? [String: Any], let type = body["type"] as? String else { return replyHandler(nil, "bad message") }
         let reply: ([String: Any]) -> Void = { r in DispatchQueue.main.async { replyHandler(r, nil) } }
-        guard let b = book else { return reply([:]) }
         let i = (body["i"] as? NSNumber)?.intValue ?? -1
+        if ["pagesInfo", "thumb", "pageText"].contains(type) {        // v52
+            let url = plain, open = book
+            return DispatchQueue.global(qos: .userInitiated).async {
+                guard let b = self.pagesBook(url, open) else { return reply([:]) }
+                reply(type == "pagesInfo" ? ["count": b.count] : type == "thumb" ? (b.thumb(i).map { ["src": $0] } ?? [:]) : b.plainText(i))
+            }
+        }
+        guard let b = book else { return reply([:]) }
         switch type {
         case "page", "peek":
             DispatchQueue.global(qos: .userInitiated).async {

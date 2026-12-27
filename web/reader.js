@@ -9,6 +9,7 @@ import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readSt
 import { voiceWindow, filterVoices, voicesState, rateVoice, pressStar } from './voicewindow.js'
 import { prepLook, prepStart, prepStop, prepState, prepContents } from './prepare.js'
 import { initSelect, watchSelect, selected, selectPage, select, words } from './select.js'
+import { initPages, drawer, drawerHasKeys, canCopyPages, selectPages, pagesText, pagesSay, pagesState, pagesReset, bookPressed, mark, sideOf } from './pages.js'
 import { startOutStrip, openOut } from './outstrip.js'
 import { flatSelect, closeAll } from './flatselect.js'
 
@@ -107,6 +108,7 @@ function relocate({ detail }) {
   const { fraction = 0, tocItem, location, cfi } = detail
   readRelocate()                               // v24 (R6): a page that was opening is now laid out (Play may wait on it)
   readWarm()                                   // v18 (R6): the page's first sentences made now, so Play sounds at once
+  mark()                                       // v52: the page he is on, in the drawer
   prepLook()                                   // v50 (ER2c): is the chapter shown prepared?
   $('#bar i').style.width = (fraction * 100).toFixed(2) + '%'
   const pct = Math.round(fraction * 100) + '%'
@@ -192,7 +194,7 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   $('#title').append(title)
   if (who) { const s = document.createElement('small'); s.textContent = who; $('#title').append(s) }
   document.title = title
-  buildToc(book)
+  buildToc(book); pagesReset()
   if (!lastCfi && !native) lastCfi = localStorage['place:' + key]
   await view.init({ lastLocation: lastCfi || startIndex || null, showTextStart: !lastCfi && !startIndex })
 }
@@ -298,7 +300,7 @@ window.mantraMenu = async name => {
   if (name === 'close') return true
   if (name === 'out') { await openOut(); return true }
   if (name === 'speed') { setMode('audio', 'door'); openSpeed(); return true }
-  if (name === 'contents') { $('#toc').classList.add('show'); $('#tocLink').classList.add('here'); return true }
+  if (name === 'contents') { drawer(false); $('#toc').classList.add('show'); $('#tocLink').classList.add('here'); return true }
   if (name === 'voice') { setMode('audio', 'door'); voiceWindow(true); return true }   // v48
   const ids = { ocr: '#ocrLang' }
   if (!ids[name]) return false
@@ -309,7 +311,7 @@ window.mantraMenu = async name => {
 }
 $('#openBtn').onclick = askOpen
 $('#openLink').onclick = askOpen
-$('#tocLink').onclick = () => { $('#toc').classList.toggle('show'); $('#tocLink').classList.toggle('here') }
+$('#tocLink').onclick = () => { drawer(false); $('#toc').classList.toggle('show'); $('#tocLink').classList.toggle('here') }
 $('#page').addEventListener('wheel', pageWheel, { passive: false })   // v37: the margins around the text too
 $('#prevCh').onclick = () => chapterStep(-1)
 $('#nextCh').onclick = () => chapterStep(1)
@@ -326,6 +328,8 @@ const u = new URLSearchParams(location.search).get('url')
 if (u) open(u, decodeURIComponent(u.split('/').pop()), u)
 initSpeech(() => view, () => voiceKey, savePlace).finally(() => post({ type: 'ready' }))
 startOutStrip(); initSelect(() => view)
+const pageNow = () => view?.renderer?.getContents?.()?.[0]?.index ?? view?.renderer?.index ?? -1
+initPages(() => view, pageNow)
 
 // v9 (R9): the API door (app/Door.swift, 127.0.0.1:8974) works the reader through these, the same calls as the keys
 // ---------- v26 (Marko 19.12 18:13): a click on the page pauses / plays, a double click shows the page alone, full screen ----------
@@ -335,21 +339,45 @@ const DOUBLE_MS = () => window.mantraDoubleMs || 500          // the Mac's own d
 let clickTimer = 0, downAt = null
 const CONTROL = 'a,button,input,select,textarea,label,summary,[role=button],[contenteditable]'
 // v27: a click that only clears a selection left on the page does not toggle either
-function pageDown(e) { pressLog.push(`${new Date().toISOString().slice(11, 23)} BOOK-DOC ${e.button} ${Math.round(e.clientX)},${Math.round(e.clientY)} ${e.target?.tagName}`); if (pressLog.length > 10) pressLog.shift()
+function pageDown(e) { bookPressed(); pressLog.push(`${new Date().toISOString().slice(11, 23)} BOOK-DOC ${e.button} ${Math.round(e.clientX)},${Math.round(e.clientY)} ${e.target?.tagName}`); if (pressLog.length > 10) pressLog.shift()
   if (mode === 'book' && e.detail > 1) e.preventDefault()   // v37: quick clicks turn pages, never select a word
   downAt = { x: e.screenX, y: e.screenY, sel: !!e.target?.ownerDocument?.getSelection?.()?.toString().trim() } }
 function pageClick(e) {
-  if (e.button !== 0 || (e.detail > 1 && mode !== 'book') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
   if (e.target?.closest?.(CONTROL)) return
+  const side = sideAt(e)
+  if (e.detail > 1 && mode !== 'book' && !side) return
   if (downAt && (downAt.sel || Math.hypot(e.screenX - downAt.x, e.screenY - downAt.y) > 4)) return   // a drag, or a deselect
   if (e.target?.ownerDocument?.getSelection?.()?.toString().trim()) return                 // text selected
   clearTimeout(clickTimer)
+  if (side) return turn(side)
   // v37: BOOK = a click is the next page, at once (two quick clicks = two pages); AUDIO = read from the word clicked
   // (after the double-click time: a double click is still the page alone)
   if (mode === 'book') { view?.next(); return }
   const doc = e.target?.ownerDocument, x = e.clientX, y = e.clientY
   clickTimer = setTimeout(() => { if (view && !readFrom(doc, x, y)) readGo() }, DOUBLE_MS())
 }
+// v52 (Marko 27.12.2026: "clicking outside of the book on the left side, page back. Right side, page forward"): the dark beside the
+// page, in every view, READ and AUDIO. Part of it lies inside the book's own frame, so the side is measured, not taken from the target
+const turn = side => side < 0 ? view?.goLeft() : side > 0 ? view?.goRight() : undefined
+function sideAt(e) {
+  const f = e.target?.ownerDocument?.defaultView?.frameElement
+  if (!f) return sideOf(e.clientX)
+  const a = f.getBoundingClientRect(); return sideOf(a.left + e.clientX * a.width / (f.clientWidth || a.width))
+}
+const OUTSIDE = '#toc,#pages,#empty,' + CONTROL
+let outDown = null
+$('main').addEventListener('mousedown', e => {
+  if (e.button !== 0 || !view || e.target.closest(OUTSIDE)) { outDown = null; return }
+  e.preventDefault()                                            // quick clicks select nothing
+  outDown = { x: e.clientX, y: e.clientY, sel: !!selected().text }
+  if (outDown.sel) select({ none: true })                       // as on the page: a click with a selection only clears it
+})
+$('main').addEventListener('click', e => {
+  const d = outDown; outDown = null
+  if (!d || d.sel || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return
+  turn(sideOf(e.clientX))
+})
 // v37: the right button = the page before (no menu)
 function pageBack(e) {
   pressLog.push(`${new Date().toISOString().slice(11, 23)} BOOK-DOC contextmenu`)
@@ -377,7 +405,7 @@ function pageWheel(e) {
 }
 function pageDouble(e) {
   clearTimeout(clickTimer)
-  if (mode === 'book') return                                   // v37: BOOK clicks are pages; the page alone from AUDIO or ⤢
+  if (mode === 'book' || sideAt(e)) return                      // v37: BOOK clicks are pages; the page alone from AUDIO or ⤢
   if (e.target?.closest?.(CONTROL)) return
   e.target?.ownerDocument?.getSelection?.()?.removeAllRanges()                              // the word a double click selects
   setBare(true)
@@ -399,11 +427,13 @@ window.mantraFull = on => {                                     // the app: the 
 $('#fullLink').onclick = () => setFull(!full)
 
 window.mantraDoor = {
-  selected, selectPage, select, words,                              // v51 (ER3)
+  selected, select, words,                                          // v51 (ER3)
+  selectPage: () => drawerHasKeys() ? selectPages({ all: true }).ok : selectPage(),
+  canCopyPages, selectPages, pagesText, pagesSay, drawer, pages: pagesState,   // v52 (ER3b)
   async view(v) { await switchView(v); return scan?.view === v },
   state() {
     const loc = view?.lastLocation
-    return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? view?.renderer?.index ?? -1) + 1,
+    return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: pageNow() + 1,
              pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), mode, mode_log: modeLog, presses: pressLog, prepare: prepState(), ...doorState() }
   },
   // v44: the open page as it is read, one entry per paragraph (tests: the reading order without looking at the screen)

@@ -68,7 +68,7 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
             run("return await window.mantraOpenScan(info, size)", ["info": info, "size": size])
             return
         }
-        scan.close()
+        scan.close(); scan.plain = url            // v52: the pictures and texts of its pages, for the drawer
         books = [token: url]                      // one book at a time; the old bytes are let go
         let src = "mantra://book/\(token)/" + (name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "book")
         // v35: the place is kept by path AND by the file's size, so a renamed or moved book still opens on its page
@@ -123,6 +123,7 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         case "open": choose()
         case "dragbar": onDragBar?(b)
         case "fullscreen": onFullScreen?((b["on"] as? Bool) ?? true)
+        case "copyPages": webView.copyPages { _ in }          // v52: the drawer's right click
         case "link":
             if let h = b["href"] as? String, let u = URL(string: h), ["http", "https", "mailto"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) }
         case "place":

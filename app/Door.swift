@@ -16,6 +16,8 @@
 //   done, total, left_s, waiting); GET /contents  the contents list with its prepared chapters
 //   v51 GET /selection {text}; GET /words  the words shown and their boxes in the window; POST /select {from, to, from_n?, to_n?} from
 //   word to word | {page: true} the page shown | {none: true}; POST /copy  as Command C; POST /view {view: page|text}  a scanned book
+//   v52 the drawer of page pictures: GET /pages  open, current, selected, the cells shown, where the page stands (box);
+//   POST /pages/drawer {open}; /pages/select {pages: [1, 3] | all: true | none: true}; /pages/copy  their text, as Command C there
 //   POST /speed {speed: 0.8 to 4, on the scale of web/speeds.js} or {step: 1 | -1}   (v45)
 //   POST /device {name}         output device by name or uid; "" or "default" = the Mac's default
 //   POST /strip {db?, mute?}    the output strip's volume (dB, -60 = off) and mute
@@ -121,12 +123,25 @@ final class Door {
         case ("POST", "/copy"):
             guard let w = reader?.webView else { return done(["ok": false]) }
             w.copyText { t in done(t.map { ["ok": true, "text": $0] } ?? ["ok": false, "message": "nothing is selected"]) }
+        case ("GET", "/pages"):     // v52 (ER3b)
+            page("window.mantraDoor.pages()") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "the page is not ready"]) }
+        case ("POST", "/pages/drawer"): pageCall("window.mantraDoor.drawer(\((a["open"] as? Bool) ?? true))")
+        case ("POST", "/pages/select"):
+            var f: [String: Any] = [:]
+            if let p = a["pages"] as? [Any] { f["pages"] = p.map { Door.int($0) ?? 0 } }
+            for k in ["all", "none"] where a[k] as? Bool == true { f[k] = true }
+            guard !f.isEmpty, let d = try? JSONSerialization.data(withJSONObject: f), let t = String(data: d, encoding: .utf8)
+            else { return done(["ok": false, "message": "pages: [1, 3], all: true or none: true"]) }
+            page("window.mantraDoor.selectPages(\(t))") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "no book is open"]) }
+        case ("POST", "/pages/copy"):
+            guard let w = reader?.webView else { return done(["ok": false]) }
+            if Speech.testCopy { TestHand.hold(done) { end in w.copyPages(end) } } else { w.copyPages(done) }
         case ("POST", "/view"):
             let v = ((a["view"] as? String) ?? "").lowercased()
             guard ["page", "text"].contains(v) else { return done(["ok": false, "message": "view: page or text (a scanned book)"]) }
             pageCall("window.mantraDoor.view(\(Door.js(v)))")
         case ("POST", "/test/mouse") where Speech.testCopy: TestHand.mouse(reader!.webView, a, done)
-        case ("POST", "/test/key") where Speech.testCopy: TestHand.key(reader!.webView, (a["key"] as? String) ?? "", put: a["put"] as? String, done)
+        case ("POST", "/test/key") where Speech.testCopy: TestHand.key(reader!.webView, (a["key"] as? String) ?? "", put: a["put"] as? String, secs: (a["secs"] as? NSNumber)?.doubleValue ?? 0.5, done)
         case ("POST", "/prepare"): pageCall("window.mantraDoor.prepare(\((a["on"] as? Bool) ?? true))")
         case ("GET", "/devices"): done(["ok": true, "devices": au.devices(), "device": au.deviceName])
         case ("POST", "/open"):
@@ -196,7 +211,7 @@ final class Door {
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /state /text /words /selection /contents /devices /voices /voices/ratings; POST /select {from, to | page | none} /copy /view {page|text} /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /prepare {on} /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
+            done(["ok": false, "message": "GET /state /text /pages /words /selection /contents /devices /voices /voices/ratings; POST /select {from, to | page | none} /copy /view {page|text} /pages/drawer {open} /pages/select {pages | all | none} /pages/copy /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /prepare {on} /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 
