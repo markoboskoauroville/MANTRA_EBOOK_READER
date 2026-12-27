@@ -5,7 +5,7 @@
 import './foliate/view.js'
 import { makeScanBook } from './scan.js'
 import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook, chooseVoice, sampleVoice } from './speech.js'
-import { voiceWindow, filterVoices, voicesState } from './voicewindow.js'
+import { voiceWindow, filterVoices, voicesState, rateVoice, pressStar } from './voicewindow.js'
 import { startOutStrip, openOut } from './outstrip.js'
 import { flatSelect, closeAll } from './flatselect.js'
 
@@ -416,6 +416,8 @@ window.mantraDoor = {
   voicesWindow(on) { if (on) setMode('audio', 'door'); voiceWindow(on); return true },
   voicesFilter: filterVoices,
   voiceChoose: chooseVoice,
+  voiceRate: rateVoice,
+  voicePress: pressStar,
   voiceSample: sampleVoice,
   speed(v) { return setSpeed(v) },
   stepSpeed(d) { return stepSpeed(d) },

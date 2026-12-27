@@ -11,7 +11,7 @@
 // v4: on a scanned page (scan.js, page view) the same ranges light boxes drawn over the picture instead (scanLight).
 import { scanLight } from './scan.js'
 import { flatList } from './flatselect.js'
-import { initVoiceWindow, voiceRow, mark } from './voicewindow.js'
+import { initVoiceWindow, voiceRow, countChoice, mark } from './voicewindow.js'
 import { sampleText, firstSentence } from './samples.js'
 import { SPEEDS, onScale, label, next } from './speeds.js'
 
@@ -791,6 +791,7 @@ export async function choose(r) {
   else { prefs.voice = r.id; status.engine.langs = { ...status.engine.langs, [r.id]: r.lang } }
   savePrefs(); paint(); say('')
   ev('voice chosen', r.engine + ' ' + r.id)
+  countChoice(r)
   if (on) goOn(); else warm()
   return true
 }

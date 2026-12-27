@@ -51,8 +51,8 @@
   #speedBtn.open{color:#fff}
   #speedBtn .fl-chev{font-size:10px}
   #speedWrap .rk.end{opacity:.35;cursor:default}
-  .eng{font:600 11px var(--mono);letter-spacing:.14em;padding:4px 9px;border-radius:999px;border:1px solid #ffffff55;color:#fff;cursor:pointer;user-select:none}
-  .eng.chosen{color:#33D17A;border-color:#33D17A}
+  .eng{font:600 11px var(--mono);letter-spacing:.14em;padding:4px 9px;border-radius:999px;border:1px solid #ffffff40;color:#9a948d;cursor:pointer;user-select:none}
+  .eng.chosen{color:#e9853b;border-color:#e9853b}   /* v49: on = orange, off = gray (his word 27.12.2026) */
   .eng.off{opacity:.38}
   #rstatus{font:12px var(--mono);color:var(--mu);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #rstatus a{color:#33D17A;cursor:pointer}
@@ -67,15 +67,17 @@
   #voiceBtn .fl-chev{font-size:10px}
   #voiceWin{position:fixed;inset:60px 0 0 0;background:#0009;display:none;place-items:center;z-index:9}
   #voiceWin.show{display:grid}
-  #voiceWin .mp-card{width:min(820px,94vw);height:min(720px,calc(100vh - 84px));padding:22px 26px;display:flex;flex-direction:column;gap:14px;transform:none!important}
+  #voiceWin .mp-card{width:min(980px,94vw);height:min(720px,calc(100vh - 84px));padding:22px 26px;display:flex;flex-direction:column;gap:14px;transform:none!important}
   #vwTop{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   #vwSearch{flex:1 1 220px;min-width:160px}
   #vwList{flex:1;min-height:0;overflow:auto;border-top:1px solid var(--ln);border-bottom:1px solid var(--ln)}
-  .vw-row{display:grid;grid-template-columns:16px minmax(0,1fr) 100px 210px 62px 34px;gap:12px;align-items:center;height:38px;padding:0 6px;font:13.5px var(--sans);color:var(--mu);cursor:pointer;content-visibility:auto;contain-intrinsic-height:38px}
+  .vw-row{display:grid;grid-template-columns:16px minmax(0,1fr) 82px 190px 52px 130px 16px 34px;gap:12px;align-items:center;height:38px;padding:0 6px;font:13.5px var(--sans);color:var(--mu);cursor:pointer;content-visibility:auto;contain-intrinsic-height:38px}
   .vw-row:hover{background:#ffffff0d}
-  .vw-row b{font-weight:400;color:#33D17A}
-  .vw-row .n{color:var(--ink)} .vw-row.on .n{color:#33D17A}
+  .vw-row b{font-weight:400;color:#e9853b}
+  .vw-row .n{color:var(--ink)} .vw-row.on .n{color:#e9853b}
   .vw-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .vw-row .s{width:130px;font:13px/38px var(--sans);font-style:normal;letter-spacing:0;white-space:nowrap;display:block;background:linear-gradient(90deg,#e9853b calc(var(--n,0)*10%),#ffffff2e 0);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .vw-row .k{font:12px var(--mono);color:#e9853b}
   .vw-row button{width:30px;height:30px;border:0;background:none;color:var(--ac);font:13px var(--sans);cursor:pointer;padding:0}
   .vw-row button:hover{color:#fff}
   #vwFoot{display:flex;align-items:center;gap:14px;justify-content:space-between}
@@ -100,7 +102,7 @@
   .fl-list.show{display:block}
   .fl-list.up{top:auto;bottom:calc(100% + 6px)}
   .fl-list div{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 8px;font:12.5px var(--sans);color:var(--ink);white-space:nowrap;cursor:pointer}
-  .fl-list div b{flex:none;width:12px;font-weight:400;color:#33D17A}
+  .fl-list div b{flex:none;width:12px;font-weight:400;color:#e9853b}
   .fl-list::-webkit-scrollbar,#vwList::-webkit-scrollbar,#settings .mp-card::-webkit-scrollbar{width:6px}
   .fl-list::-webkit-scrollbar-track,#vwList::-webkit-scrollbar-track,#settings .mp-card::-webkit-scrollbar-track{background:transparent}
   .fl-list::-webkit-scrollbar-thumb,#vwList::-webkit-scrollbar-thumb,#settings .mp-card::-webkit-scrollbar-thumb{background:#ffffff26;border-radius:3px}
@@ -130,7 +132,7 @@
   #fullLink svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
   #fullLink:hover{color:#fff}
   #outMute{background:transparent;color:#fff;border:1px solid var(--ln);border-radius:6px;font:700 10px var(--mono);padding:2px 6px;cursor:pointer}
-  #outMute.on{color:#33D17A;border-color:#33D17A}
+  #outMute.on{color:#e9853b;border-color:#e9853b}
 </style>
 </head>
 <body class="mp">
@@ -221,7 +223,7 @@
     <div id="vwTop">
       <input class="mp-input" id="vwSearch" placeholder="Search by name" autocomplete="off" spellcheck="false">
       <span class="eng" data-vw="edge">Edge</span><span class="eng" data-vw="live">Speechify</span><span class="eng" data-vw="local">Local clone</span>
-      <select id="vwLang"></select>
+      <select id="vwLang"></select><select id="vwStars"></select><select id="vwSort"></select>
     </div>
     <div id="vwList"></div>
     <div id="vwFoot"><span id="vwNote"></span><button class="mp-btn" id="vwClose">Done</button></div>

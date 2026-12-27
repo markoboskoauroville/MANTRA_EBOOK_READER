@@ -104,6 +104,12 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         case "voices":              // v48 (ER4): every voice of one engine, for the search window (Voices.swift)
             let e = (b["engine"] as? String) ?? ""
             DispatchQueue.global(qos: .userInitiated).async { reply(self.voiceRows(e)) }
+        case "stars":               // v49 (ER4b): his stars and how often he chose each voice (Stars.swift)
+            reply(Stars.shared.all)
+        case "rate":
+            reply(Stars.shared.rate((b["key"] as? String) ?? "", (b["stars"] as? NSNumber)?.intValue ?? -1))
+        case "chosen":
+            reply(Stars.shared.count((b["key"] as? String) ?? ""))
         case "preview":
             let u = (b["url"] as? String) ?? ""
             DispatchQueue.global(qos: .userInitiated).async { reply(self.preview(u)) }

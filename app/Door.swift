@@ -7,9 +7,11 @@
 //   POST /open {path}           a book (any kind the reader opens)
 //   POST /play, /pause, /next, /prev (a page), /goto {page} (1-based)
 //   POST /engine {engine: live|local|edge}, /voice {voice}
-//   v48 the voices' search window: POST /voices/window {open}, /voices/filter {search?, engines? [live|local|edge], language?};
+//   v48 the voices' search window: POST /voices/window {open}, /voices/filter {search?, engines? [live|local|edge], language?, v49 stars? 0-10 (N and more), sort? ""|stars|popular};
 //   GET /voices  the rows it shows now, its filters, the languages offered, the name on the Voice button;
 //   POST /voices/choose {engine, voice}, /voices/sample {engine, voice} (again = stop)
+//   v49 his stars: POST /voices/rate {engine, voice, stars: 1-10, 0 = none} or {.., press: n} (a click on the page's n-th star);
+//   GET /voices/ratings  stars and choices as kept in the file
 //   POST /speed {speed: 0.8 to 4, on the scale of web/speeds.js} or {step: 1 | -1}   (v45)
 //   POST /device {name}         output device by name or uid; "" or "default" = the Mac's default
 //   POST /strip {db?, mute?}    the output strip's volume (dB, -60 = off) and mute
@@ -135,8 +137,16 @@ final class Door {
             var f: [String: Any] = [:]
             for k in ["search", "language"] { if let v = a[k] as? String { f[k] = v } }
             if let e = a["engines"] as? [String] { f["engines"] = e }
+            if let n = Door.int(a["stars"]) { guard (0...10).contains(n) else { return done(["ok": false, "message": "stars: 0 to 10"]) }; f["stars"] = n }
+            if let o = a["sort"] as? String { guard ["", "stars", "popular"].contains(o) else { return done(["ok": false, "message": "sort: stars, popular or empty"]) }; f["sort"] = o }
             guard let d = try? JSONSerialization.data(withJSONObject: f), let t = String(data: d, encoding: .utf8) else { return done(["ok": false]) }
             pageCall("window.mantraDoor.voicesFilter(\(t))")
+        case ("GET", "/voices/ratings"): done(Stars.shared.all)      // v49 (ER4b)
+        case ("POST", "/voices/rate"):
+            guard let e = a["engine"] as? String, let v = a["voice"] as? String else { return done(["ok": false, "message": "engine and voice are required"]) }
+            if let n = Door.int(a["press"]), (1...10).contains(n) { return pageCall("window.mantraDoor.voicePress(\(Door.js(e)), \(Door.js(v)), \(n))") }
+            guard let n = Door.int(a["stars"]), (0...10).contains(n) else { return done(["ok": false, "message": "stars: 1 to 10, 0 = none"]) }
+            pageCall("window.mantraDoor.voiceRate(\(Door.js(e)), \(Door.js(v)), \(n))")
         case ("POST", "/voices/choose"), ("POST", "/voices/sample"):
             guard let e = a["engine"] as? String, let v = a["voice"] as? String else { return done(["ok": false, "message": "engine and voice are required"]) }
             pageCall("window.mantraDoor.\(path == "/voices/choose" ? "voiceChoose" : "voiceSample")(\(Door.js(e)), \(Door.js(v)))")
@@ -160,10 +170,11 @@ final class Door {
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /state /text /devices /voices; POST /voices/window {open} /voices/filter {search, engines, language} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
+            done(["ok": false, "message": "GET /state /text /devices /voices /voices/ratings; POST /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 
+    private static func int(_ x: Any?) -> Int? { (x as? NSNumber)?.intValue ?? (x as? String).flatMap(Int.init) }
     private static func js(_ s: String) -> String {
         let d = try? JSONSerialization.data(withJSONObject: [s]); let a = d.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
         return String(a.dropFirst().dropLast())

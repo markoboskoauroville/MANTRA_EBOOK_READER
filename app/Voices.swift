@@ -5,7 +5,8 @@
 //   edge  = GET :8837/edge/voices
 //   live  = Speechify GET /v1/voices with his own keys (a list costs nothing), kept for a day in the app's caches
 // A row: engine, id, name, lang, gender ("" = not told, never guessed); live also model and preview, local also text (the
-// words of its recording, in its own language: its sample sentence) and label.
+// words of its recording, in its own language: its sample sentence) and label. v49: pick = the maker's own choice, 1 the best
+// (Speechify's staff_pick_rank, within a language; the place in Edge's "picks"), only where the maker gives one.
 import Foundation
 
 extension Speech {
@@ -23,10 +24,12 @@ extension Speech {
                         "label": str(o["label"]), "text": str(o["text"])]
             }]
         case "edge":
-            guard let v = list(Speech.engineURL + "/edge/voices", timeout: 20) else { return ["ok": false, "error": "Edge: the Voice Engine is not running."] }
+            var picks: [String] = []
+            guard let v = list(Speech.engineURL + "/edge/voices", timeout: 20, { picks = ($0["picks"] as? [String]) ?? [] }) else { return ["ok": false, "error": "Edge: the Voice Engine is not running."] }
             return ["ok": true, "rows": v.compactMap { o -> [String: String]? in
                 guard let n = o["name"] as? String else { return nil }
-                return ["engine": "edge", "id": n, "name": Speech.edgeName(n), "lang": str(o["lang"]), "gender": str(o["gender"]).lowercased()]
+                return ["engine": "edge", "id": n, "name": Speech.edgeName(n), "lang": str(o["lang"]), "gender": str(o["gender"]).lowercased(),
+                        "pick": picks.firstIndex(of: n).map { String($0 + 1) } ?? ""]
             }]
         default: return speechifyRows()
         }
@@ -34,8 +37,9 @@ extension Speech {
 
     private func str(_ x: Any?) -> String { (x as? String) ?? "" }
 
-    private func list(_ url: String, timeout: Double) -> [[String: Any]]? {
+    private func list(_ url: String, timeout: Double, _ also: ([String: Any]) -> Void = { _ in }) -> [[String: Any]]? {
         guard let data = get(url, timeout: timeout), let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        also(j)
         return j["voices"] as? [[String: Any]]
     }
 
@@ -55,7 +59,7 @@ extension Speech {
         let kept = cacheRoot.deletingLastPathComponent().appendingPathComponent("speechify_voices.json")
         let old = (try? Data(contentsOf: kept)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: String]] }
         let age = ((try? kept.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate).map { -$0.timeIntervalSinceNow } ?? .infinity
-        if let old, age < 86400 { return ["ok": true, "rows": old] }
+        if let old, age < 86400, old.first?["pick"] != nil { return ["ok": true, "rows": old] }      // a list kept by v48 has no picks
         var rows: [[String: String]] = [], cursor = ""
         for _ in 0..<40 {                          // the list comes in pages of 200
             var u = URLComponents(string: "https://api.sws.speechify.com/v1/voices")!
@@ -71,7 +75,8 @@ extension Speech {
                 let models = (o["models"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
                 let model = models.contains(Speech.models[0]) ? Speech.models[0] : models.contains(Speech.otherModel) ? Speech.otherModel : models.last ?? Speech.otherModel
                 rows.append(["engine": "live", "id": id, "name": (o["display_name"] as? String) ?? id, "lang": str(o["locale"]),
-                             "gender": str(o["gender"]), "model": model, "preview": str(o["preview_audio"])])
+                             "gender": str(o["gender"]), "model": model, "preview": str(o["preview_audio"]),
+                             "pick": (o["staff_pick_rank"] as? NSNumber)?.stringValue ?? ""])
             }
             cursor = str(j["next_cursor"])
             if (j["has_more"] as? Bool) != true || cursor.isEmpty { break }
