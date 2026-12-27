@@ -10,6 +10,7 @@
 // The page asks with webkit.messageHandlers.speech.postMessage({...}) and awaits the reply (WKScriptMessageHandlerWithReply).
 import AppKit
 import CryptoKit
+import NaturalLanguage
 import UniformTypeIdentifiers
 import WebKit
 
@@ -95,6 +96,9 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         case "showCache":
             try? FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
             NSWorkspace.shared.open(cacheRoot); reply([:])
+        case "language":            // v47: the language of a page's text (ISO code), by the Mac itself
+            let l = NLLanguageRecognizer.dominantLanguage(for: (b["text"] as? String) ?? "")
+            reply(["lang": l?.rawValue ?? ""])
         case "sentence":
             let text = (b["text"] as? String) ?? ""
             let engine = (b["engine"] as? String) ?? "live"

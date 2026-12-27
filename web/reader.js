@@ -4,7 +4,7 @@
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './foliate/view.js'
 import { makeScanBook } from './scan.js'
-import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed } from './speech.js'
+import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook } from './speech.js'
 import { startOutStrip, openOut } from './outstrip.js'
 import { flatSelect, closeAll } from './flatselect.js'
 
@@ -163,6 +163,7 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   }
   $('#empty').style.display = 'none'
   const { book } = view
+  setBook(scan ? null : book.metadata?.language)   // v47: a scan's language is only the OCR's setting
   watchNav(view)                              // v24 (R6): Play knows when a page is still opening
   const picture = scan?.view === 'page'      // the scanned page itself: one page, as large as the window allows
   view.renderer.setAttribute('margin', picture ? '14px' : '48px')
