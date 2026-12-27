@@ -366,6 +366,25 @@ export function layout(page, neighbours = []) {
   return { words, dropped, labels, lines: lines.length }
 }
 
+// v53 (ER5a): every printed line for the small PDF, nothing left out: header, the text in reading order, labels, footer, what remains
+export function exportLines(page, neighbours = []) {
+  for (const l of page.lines) for (const w of l.words ?? []) w.c = l.c ?? 1
+  const { kept, dropped } = dropEdges(page, neighbours)
+  const { lines, labels } = readingOrder(page, kept.filter(l => l.words?.length))
+  const top = l => l.y < page.h / 2, used = new Set(), out = []
+  const add = ws => {
+    ws = ws.filter(w => !used.has(w)); if (!ws.length) return
+    ws.forEach(w => used.add(w))
+    const x = Math.min(...ws.map(w => w.x)), y = Math.min(...ws.map(w => w.y))
+    // how far the line falls to the right (a page laid askew on the scanner), from its first and last word
+    const a = ws[0], z = ws[ws.length - 1], far = z.x + z.w / 2 - a.x - a.w / 2, mh = median(ws.map(w => w.h))
+    const tilt = far > mh * 4 ? (z.y + z.h / 2 - a.y - a.h / 2) / far : 0
+    out.push({ tilt, mh, words: ws.map(w => [w.x, w.y, w.w, w.h]), t: ws.map(w => w.t).join(' '), c: Math.min(...ws.map(w => w.c)), x, y, w: Math.max(...ws.map(w => w.x + w.w)) - x, h: Math.max(...ws.map(w => w.y + w.h)) - y })
+  }
+  for (const l of [...dropped.filter(top), ...lines, ...labels.flatMap(b => b.lines), ...dropped.filter(l => !top(l)), ...page.lines]) add(l.words ?? [])
+  return out
+}
+
 // v52: the words as plain text, a caption as it is printed
 export const printed = words => words.map(w => (w.p ?? w.say) + w.sep).join('').trim()
 

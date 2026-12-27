@@ -4,7 +4,7 @@
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './polyfill.js'
 import './foliate/view.js'
-import { makeScanBook } from './scan.js'
+import { makeScanBook, exportLines } from './scan.js'
 import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook, chooseVoice, sampleVoice } from './speech.js'
 import { voiceWindow, filterVoices, voicesState, rateVoice, pressStar } from './voicewindow.js'
 import { prepLook, prepStart, prepStop, prepState, prepContents } from './prepare.js'
@@ -258,6 +258,16 @@ window.mantraScanProgress = (done, total) => {
   clearTimeout(ocrTimer)
   $('#ocr').textContent = scan ? `recognised ${done} of ${total} pages` : ''
   if (done >= total) ocrTimer = setTimeout(() => { $('#ocr').textContent = '' }, 4000)
+}
+// v53 (ER5a): the small PDF: its lines in reading order, and how far it is
+window.mantraExportLines = exportLines
+window.mantraExport = s => {
+  const e = $('#exp'), mb = n => (n / 1e6).toFixed(1) + ' MB'
+  const link = (t, type) => { const a = document.createElement('a'); a.className = 'mp-link'; a.textContent = t; a.onclick = () => { post({ type }); if (type === 'exportShow') e.textContent = '' }; e.append(' ', a) }
+  e.title = s.note || ''
+  if (s.running) { e.textContent = `small PDF: ${s.step} page ${s.done} of ${s.total}`; return link('Stop', 'exportStop') }
+  if (!s.ok) { e.textContent = 'small PDF: ' + s.message; return setTimeout(() => { e.textContent = '' }, 8000) }
+  e.textContent = `small PDF: ${mb(s.before)} to ${mb(s.after)}` + (s.picture_pages?.length ? `, ${s.picture_pages.length} pages kept as pictures` : ''); link('Show', 'exportShow')
 }
 window.mantraOpenScan = (info, size) => {
   if (size) fontSize = size

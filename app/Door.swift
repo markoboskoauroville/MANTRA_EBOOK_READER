@@ -18,6 +18,7 @@
 //   word to word | {page: true} the page shown | {none: true}; POST /copy  as Command C; POST /view {view: page|text}  a scanned book
 //   v52 the drawer of page pictures: GET /pages  open, current, selected, the cells shown, where the page stands (box);
 //   POST /pages/drawer {open}; /pages/select {pages: [1, 3] | all: true | none: true}; /pages/copy  their text, as Command C there
+//   v53 a scanned book as a small PDF: POST /export {path, replace?} | {stop: true}; GET /export  running, done, total, before, after, note, picture_pages
 //   POST /speed {speed: 0.8 to 4, on the scale of web/speeds.js} or {step: 1 | -1}   (v45)
 //   POST /device {name}         output device by name or uid; "" or "default" = the Mac's default
 //   POST /strip {db?, mute?}    the output strip's volume (dB, -60 = off) and mute
@@ -143,6 +144,12 @@ final class Door {
         case ("POST", "/test/mouse") where Speech.testCopy: TestHand.mouse(reader!.webView, a, done)
         case ("POST", "/test/key") where Speech.testCopy: TestHand.key(reader!.webView, (a["key"] as? String) ?? "", put: a["put"] as? String, secs: (a["secs"] as? NSNumber)?.doubleValue ?? 0.5, done)
         case ("POST", "/prepare"): pageCall("window.mantraDoor.prepare(\((a["on"] as? Bool) ?? true))")
+        case ("GET", "/export"): done(Export.shared.state)      // v53 (ER5a)
+        case ("POST", "/export"):
+            if a["stop"] as? Bool == true { Export.shared.stop(); return done(["ok": true]) }
+            guard let p = a["path"] as? String, p.lowercased().hasSuffix(".pdf") else { return done(["ok": false, "message": "path of the new .pdf is required"]) }
+            let why = Export.shared.start(reader?.scan.book, to: URL(fileURLWithPath: (p as NSString).expandingTildeInPath), replace: a["replace"] as? Bool == true)
+            done(why.map { ["ok": false, "message": $0] } ?? Export.shared.state)
         case ("GET", "/devices"): done(["ok": true, "devices": au.devices(), "device": au.deviceName])
         case ("POST", "/open"):
             guard let p = a["path"] as? String, FileManager.default.fileExists(atPath: (p as NSString).expandingTildeInPath)
@@ -211,7 +218,7 @@ final class Door {
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /state /text /pages /words /selection /contents /devices /voices /voices/ratings; POST /select {from, to | page | none} /copy /view {page|text} /pages/drawer {open} /pages/select {pages | all | none} /pages/copy /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /prepare {on} /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
+            done(["ok": false, "message": "GET /export; POST /export {path, replace | stop}; GET /state /text /pages /words /selection /contents /devices /voices /voices/ratings; POST /select {from, to | page | none} /copy /view {page|text} /pages/drawer {open} /pages/select {pages | all | none} /pages/copy /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /prepare {on} /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 

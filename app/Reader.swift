@@ -123,6 +123,8 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         case "open": choose()
         case "dragbar": onDragBar?(b)
         case "fullscreen": onFullScreen?((b["on"] as? Bool) ?? true)
+        case "exportStop": Export.shared.stop()               // v53
+        case "exportShow": if let p = Export.shared.state["path"] as? String { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
         case "copyPages": webView.copyPages { _ in }          // v52: the drawer's right click
         case "link":
             if let h = b["href"] as? String, let u = URL(string: h), ["http", "https", "mailto"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) }

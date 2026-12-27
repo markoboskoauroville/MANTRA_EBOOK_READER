@@ -4,11 +4,11 @@
 // Built on this Mac by build.sh (his word 25.12.2026).
 import AppKit
 
-let VERSION = 52
+let VERSION = 53
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var window: DragBarWindow!
     let reader = Reader()
     var pending: [URL] = []
@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         reader.start()
+        Export.shared.web = reader.webView
         Door.shared.reader = reader; Door.shared.start()   // v9 (R9): the API door, 127.0.0.1:8974
         // a book given on the command line (open --args, tests)
         let all = CommandLine.arguments.dropFirst()
@@ -84,6 +85,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
 
     @objc func openDocument(_ s: Any?) { reader.choose() }
+    @objc func exportSmall(_ s: Any?) {       // v53 (ER5a)
+        guard let b = reader.scan.book else { return }
+        let p = NSSavePanel()
+        p.title = "Export as Small PDF"; p.allowedContentTypes = [.pdf]
+        p.nameFieldStringValue = b.url.deletingPathExtension().lastPathComponent + " small.pdf"
+        p.directoryURL = b.url.deletingLastPathComponent()
+        p.message = Export.unknown(b).map { "\($0) is not known to the Mac's OCR: the pages stay pictures, smaller." }
+            ?? "Text becomes real text, pictures stay. The book is not changed."
+        p.beginSheetModal(for: window) { [weak self] r in      // on the reader's own window, on its display
+            guard let self, r == .OK, let u = p.url, let why = Export.shared.start(b, to: u, replace: true) else { return }
+            let a = NSAlert(); a.messageText = "Not exported"; a.informativeText = why; a.beginSheetModal(for: self.window)
+        }
+    }
+    func validateMenuItem(_ i: NSMenuItem) -> Bool { i.action != #selector(exportSmall(_:)) || (reader.scan.book != nil && Export.shared.state["running"] as? Bool != true) }
     @objc func bigger(_ s: Any?) { reader.font(+10) }
     @objc func smaller(_ s: Any?) { reader.font(-10) }
     @objc func contents(_ s: Any?) { reader.js("document.getElementById('tocLink').click()") }
@@ -108,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item(appMenu, "Quit \(APP_NAME)", #selector(NSApplication.terminate(_:)), "q")
         let file = NSMenu(title: "File")
         item(file, "Open…", #selector(openDocument(_:)), "o")
+        item(file, "Export as Small PDF…", #selector(exportSmall(_:)), "e")
         item(file, "Close Window", #selector(NSWindow.performClose(_:)), "w")
         let edit = NSMenu(title: "Edit")
         item(edit, "Cut", #selector(NSText.cut(_:)), "x")          // v51: Cut and Paste for the text fields (the voice search)

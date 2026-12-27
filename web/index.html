@@ -48,6 +48,7 @@
   #bar{flex:1;height:2px;background:var(--ln);border-radius:2px;position:relative;cursor:pointer}
   #bar i{position:absolute;left:0;top:0;bottom:0;background:var(--ac);border-radius:2px;width:0}
   #where{flex:0 1 auto;min-width:90px;max-width:300px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #exp{flex:none;font:11px var(--mono);color:var(--mu);white-space:nowrap} #exp a{color:var(--cu,#e9853b);cursor:pointer}
   #ocr{flex:none;font:11px var(--mono);color:var(--mu);white-space:nowrap}
   #scanNav{display:inline-flex;gap:8px;align-items:center;margin-right:10px}
   #scanNav[hidden],#ocrRow[hidden]{display:none}
@@ -208,6 +209,7 @@
   <a class="mp-link k bk" id="nextCh" title="next chapter (↓)">chapter »</a>
   <span class="mp-label bk" id="where"></span>
   <span id="ocr" class="bk"></span>
+  <span id="exp"></span>
 </footer>
 <div id="pageMenu" class="fl-list"><div id="pgCopy">Copy text</div></div>
 <div id="settings">

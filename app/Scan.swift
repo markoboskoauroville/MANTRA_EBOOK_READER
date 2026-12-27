@@ -125,7 +125,7 @@ final class ScanBook {
     }
 
     // MARK: the page picture
-    func picture(_ i: Int) -> CGImage? {
+    func picture(_ i: Int, height: CGFloat = ScanBook.height) -> CGImage? {
         guard i >= 0, i < count else { return nil }
         if let pdf {
             pdfLock.lock(); defer { pdfLock.unlock() }
@@ -134,7 +134,7 @@ final class ScanBook {
             let turned = abs(page.rotation) % 180 == 90
             let pw = turned ? b.height : b.width, ph = turned ? b.width : b.height
             guard pw > 0, ph > 0 else { return nil }
-            let img = page.thumbnail(of: NSSize(width: (pw * ScanBook.height / ph).rounded(), height: ScanBook.height), for: .cropBox)
+            let img = page.thumbnail(of: NSSize(width: (pw * height / ph).rounded(), height: height), for: .cropBox)
             return img.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
         guard let src = CGImageSourceCreateWithURL(images[i] as CFURL, nil) else { return nil }
@@ -142,6 +142,47 @@ final class ScanBook {
                                      kCGImageSourceCreateThumbnailWithTransform: true,      // a phone photo the right way up
                                      kCGImageSourceThumbnailMaxPixelSize: 2600]
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
+    // MARK: v53 (ER5a): for the small PDF (app/Export.swift)
+    /// the page as sharp as it was scanned (never over 3600 pixels high) and its size in points
+    func sharp(_ i: Int) -> (CGImage, CGSize)? {
+        if let pdf {
+            pdfLock.lock()
+            guard let page = pdf.page(at: i) else { pdfLock.unlock(); return nil }
+            let b = page.bounds(for: .cropBox), turned = abs(page.rotation) % 180 == 90
+            let size = turned ? CGSize(width: b.height, height: b.width) : b.size
+            var most = 0                                      // the longest side of a picture on the page, in pixels
+            var res: CGPDFDictionaryRef?, x: CGPDFDictionaryRef?
+            if let d = page.pageRef?.dictionary, CGPDFDictionaryGetDictionary(d, "Resources", &res), let res, CGPDFDictionaryGetDictionary(res, "XObject", &x), let x {
+                CGPDFDictionaryApplyBlock(x, { _, o, _ in
+                    var s: CGPDFStreamRef?, w = 0, h = 0
+                    if CGPDFObjectGetValue(o, .stream, &s), let s, let d = CGPDFStreamGetDictionary(s), CGPDFDictionaryGetInteger(d, "Width", &w), CGPDFDictionaryGetInteger(d, "Height", &h) { most = max(most, w, h) }
+                    return true
+                }, nil)
+            }
+            pdfLock.unlock()
+            guard size.width > 0, size.height > 0 else { return nil }
+            let own = CGFloat(most) * size.height / max(size.width, size.height)
+            return picture(i, height: most == 0 ? ScanBook.height : min(3600, max(1200, own))).map { ($0, size) }
+        }
+        guard i < images.count, let src = CGImageSourceCreateWithURL(images[i] as CFURL, nil), let cg = picture(i) else { return nil }
+        let dpi = ((CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])?[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue ?? 0
+        let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any], long = max((p?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0, (p?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0)
+        // a picture knows its size in points only when it knows its dpi; else its long side is an A4 page's
+        let pt = (dpi > 72 && long > 0 ? long * 72 / dpi : 842) / Double(max(cg.width, cg.height))
+        return (cg, CGSize(width: Double(cg.width) * pt, height: Double(cg.height) * pt))
+    }
+    /// a page as recognised (now, when it was not yet). sure = with the OCR's confidence, which pages kept before v53 lack
+    func recognised(_ i: Int, sure: Bool = false) -> [String: Any] {
+        func kept() -> [String: Any]? { (try? Data(contentsOf: file(i))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } }
+        if let k = kept(), !sure || k["src"] as? String != "ocr" || (k["lines"] as? [[String: Any]] ?? []).allSatisfy({ $0["c"] != nil }) { return k }
+        autoreleasepool { recognise(i) }
+        return kept() ?? [:]
+    }
+    var bytes: Int {
+        let own = Export.size(url)
+        return images.isEmpty || !url.hasDirectoryPath ? own : images.reduce(0) { $0 + Export.size($1) }
     }
 
     func jpeg(_ i: Int) -> Data? {
@@ -252,6 +293,7 @@ final class ScanBook {
             if words.isEmpty { continue }
             var l = box(o.boundingBox)
             l["t"] = s
+            l["c"] = r1(Double(c.confidence))          // v53
             l["words"] = words
             lines.append(l)
         }
