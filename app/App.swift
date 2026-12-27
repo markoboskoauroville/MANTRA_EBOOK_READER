@@ -4,7 +4,7 @@
 // Built on this Mac by build.sh (his word 25.12.2026).
 import AppKit
 
-let VERSION = 47
+let VERSION = 48
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -35,7 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = reader.webView
         window.setFrameAutosaveName("EbookReaderMain")
         if !window.setFrameUsingName("EbookReaderMain") { window.center() }
-        if Speech.testURL == nil {
+        // v48: a test copy (tools/*/test_*.py) opens on the MacBook's own display, never on the BenQ in front of him
+        if Speech.testCopy, let s = NSScreen.screens.first(where: {
+            CGDisplayIsBuiltin(($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0) != 0 }) {
+            let v = s.visibleFrame, z = window.frame.size
+            window.setFrame(NSRect(x: v.midX - z.width / 2, y: v.midY - z.height / 2, width: z.width, height: z.height), display: false)
+        }
+        if !Speech.testCopy {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         } else { window.orderFrontRegardless() }     // v46: a test copy never takes the keyboard from him
@@ -66,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if pending.isEmpty, let last = Reader.lastBook() { pending.append(last) }   // v35: found again if renamed
         pending.forEach { reader.open($0) }
         pending = []
-        if Speech.testURL == nil { Updater.checkAtStart() }
+        if !Speech.testCopy { Updater.checkAtStart() }
     }
 
     // Finder: "Open With", double click, drop on the Dock icon

@@ -4,7 +4,8 @@
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './foliate/view.js'
 import { makeScanBook } from './scan.js'
-import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook } from './speech.js'
+import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook, chooseVoice, sampleVoice } from './speech.js'
+import { voiceWindow, filterVoices, voicesState } from './voicewindow.js'
 import { startOutStrip, openOut } from './outstrip.js'
 import { flatSelect, closeAll } from './flatselect.js'
 
@@ -291,7 +292,8 @@ window.mantraMenu = async name => {
   if (name === 'close') return true
   if (name === 'out') { await openOut(); return true }
   if (name === 'speed') { setMode('audio', 'door'); openSpeed(); return true }
-  const ids = { voice: '#voiceSel', edge: '#edgeSel', ocr: '#ocrLang' }
+  if (name === 'voice') { setMode('audio', 'door'); voiceWindow(true); return true }   // v48
+  const ids = { ocr: '#ocrLang' }
   if (!ids[name]) return false
   settings(true); await new Promise(r => setTimeout(r, 700))
   if (name === 'ocr') $('#ocrRow').hidden = false
@@ -353,7 +355,7 @@ function pageBack(e) {
 const WHEEL_STEP = 40, WHEEL_GAP = 220
 let wheelSum = 0, wheelLast = 0, wheelIdle = 0
 function pageWheel(e) {
-  if (!view || e.ctrlKey || e.target?.closest?.('#toc,#settings,select,.fl-list')) return
+  if (!view || e.ctrlKey || e.target?.closest?.('#toc,#settings,#voiceWin,select,.fl-list')) return
   e.preventDefault()
   const d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? 400 : 1)
   pressLog.push(`${new Date().toISOString().slice(11, 23)} wheel ${e.deltaY.toFixed(1)}/${e.deltaX.toFixed(1)} m${e.deltaMode}`); if (pressLog.length > 10) pressLog.shift()
@@ -409,6 +411,12 @@ window.mantraDoor = {
   goto(n) { if (!view) return false; view.goTo(Math.max(0, (n | 0) - 1)); return true },
   engine(e) { return setEngine(e) },
   voice(v) { return setVoice(v) },
+  // v48 (ER4): the voices' search window
+  voices: voicesState,
+  voicesWindow(on) { if (on) setMode('audio', 'door'); voiceWindow(on); return true },
+  voicesFilter: filterVoices,
+  voiceChoose: chooseVoice,
+  voiceSample: sampleVoice,
   speed(v) { return setSpeed(v) },
   stepSpeed(d) { return stepSpeed(d) },
 }

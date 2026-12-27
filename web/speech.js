@@ -1,5 +1,6 @@
-// speech.js (v3): the book that reads to you. Three engines, chosen with the LIVE / LOCAL / EDGE switch and remembered:
-//   live  = Speechify, Beatrice; local = a cloned voice of the Voice Engine on this Mac (127.0.0.1:8837), gwyneth by default;
+// speech.js (v3): the book that reads to you. Three engines; the voice and with it its engine is chosen in one search
+// window (v48, voicewindow.js) and remembered:
+//   live  = Speechify, Beatrice until he chooses another; local = a cloned voice of the Voice Engine on this Mac (127.0.0.1:8837), gwyneth by default;
 //   edge  = (v10, R8) Microsoft Edge's neural voices through the same Voice Engine: free, no key, light. Refused -> LOCAL, said.
 // The Swift side (app/Speech.swift) makes or finds each sentence (audio + word marks, cached per book); this page cuts the
 // section into sentences, plays them one after another, prepares the next ones ahead, and lights the text exactly like
@@ -9,7 +10,9 @@
 // Word timing (MANTRA_MANIFEST modules/word-timing.md): match by POSITION, never by text; never scale by the speed.
 // v4: on a scanned page (scan.js, page view) the same ranges light boxes drawn over the picture instead (scanLight).
 import { scanLight } from './scan.js'
-import { flatSelect, flatList } from './flatselect.js'
+import { flatList } from './flatselect.js'
+import { initVoiceWindow, voiceRow, mark } from './voicewindow.js'
+import { sampleText, firstSentence } from './samples.js'
 import { SPEEDS, onScale, label, next } from './speeds.js'
 
 const $ = s => document.querySelector(s)
@@ -20,15 +23,18 @@ const BLOCKS = 'p,div,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,dd,dt,figcaption,pre
 const MAX = 900                                   // a sentence longer than this is read in parts, cut at a word
 
 let getView = () => null, getBook = () => '', savePlace = () => {}
-let prefs = { engine: 'live', voice: 'gwyneth', model: 'pocket', speed: 1, edgeVoice: 'en-US-AvaMultilingualNeural' }   // LOCAL = gwyneth (Marko, 19.12.2026)
-const ENGINES = { live: 'Speechify', local: 'local', edge: 'Edge' }
+let prefs = { engine: 'live', voice: 'gwyneth', model: 'pocket', speed: 1, edgeVoice: 'en-US-AvaMultilingualNeural',
+              live: { id: 'beatrice_32', model: 'simba-3.2', name: 'Beatrice' } }   // LOCAL = gwyneth (Marko, 19.12.2026)
+const ENGINES = { live: 'Speechify', local: 'cloned', edge: 'Edge' }
 // v47 (ER2, Marko 27.12.2026: "I want books to be read by this voice"): a Croatian book has its own choice of engine and
 // voice, kept apart from the other books' (prefs.hr); until he chooses another it is the cloned voice ivan on LOCAL.
 // The model decides the language (Croatian = omnivoice), so in a Croatian book it is not a choice.
 const HR = { engine: 'local', voice: 'ivan', edgeVoice: 'hr-HR-GabrijelaNeural' }
 let bookLang = null, others = null                // null = not known yet; others = the other books' choice while hr is in use
-const pick = () => ({ engine: st.standIn?.from ?? prefs.engine, voice: prefs.voice, edgeVoice: prefs.edgeVoice })
-const modelOf = () => bookLang === 'hr' ? 'omnivoice' : prefs.model
+const pick = () => ({ engine: st.standIn?.from ?? prefs.engine, voice: prefs.voice, edgeVoice: prefs.edgeVoice, live: prefs.live })
+// v48: a clone's model follows the voice's language too, not only the book's
+const croatian = () => bookLang === 'hr' || status.engine.langs?.[prefs.voice] === 'hr'
+const modelOf = () => prefs.engine === 'live' ? prefs.live.model : croatian() ? 'omnivoice' : prefs.model
 const savePrefs = () => ask({ type: 'setPrefs', prefs: others ? { ...prefs, hr: pick(), ...others } : { ...prefs, ...pick() } })
 function useLang(l) {
   bookLang = l
@@ -50,10 +56,10 @@ async function findLang(least) {
   const r = await ask({ type: 'language', text })
   if (!bookLang && book === getBook()) useLang(r?.lang || 'other')
 }
-const voiceOf = e => e === 'edge' ? prefs.edgeVoice : prefs.voice
+const voiceOf = e => e === 'edge' ? prefs.edgeVoice : e === 'live' ? prefs.live.id : prefs.voice
 let st = { playing: false, sents: [], idx: 0, doc: null, section: -1, token: 0, made: new Map(),
            marks: [], w: -1, raf: 0, turning: false, loaded: false, stepped: false }
-let status = { keys: { count: 0 }, engine: { up: false, voices: [] }, edge: { up: false, voices: [] } }
+let status = { keys: { count: 0 }, engine: { up: false, voices: [] }, edge: { up: false } }
 // v9 (R9): the sound is played by the app itself on the output device chosen in the top bar (app/Audio.swift), not by the
 // page: a web view's sound cannot be routed. This object keeps the old <audio> calls; its clock is the native player's
 // time (30 updates a second), smoothed between updates. In a plain browser (tests) it falls back to <audio>.
@@ -333,7 +339,7 @@ const CLONE_AHEAD = 40
 const texts = new Map()                           // book|section -> its sentences
 let plan = 0
 async function aheadClone(i) {
-  const my = ++plan, book = getBook(), hr = bookLang === 'hr'
+  const my = ++plan, book = getBook(), hr = modelOf() === 'omnivoice'
   let left = hr ? CLONE_AHEAD : aheadLocal * Math.max(1, Math.ceil(prefs.speed))
   for (const j of preQueue.splice(0)) {
     if (j.req.engine !== 'local') { preQueue.push(j); continue }
@@ -423,10 +429,10 @@ async function playAt(i) {
   const wait = setInterval(() => {
     if (my !== st.token) return
     const secs = Math.round((performance.now() - t0) / 1000)
-    say(`${edgeNote ? (st.standIn?.from === 'local' ? 'The cloned voice did not answer, so EDGE reads. ' : 'EDGE was refused, so LOCAL reads. ') : ''}making the ${ENGINES[prefs.engine] || prefs.engine} voice… ${secs} s`)
+    say(`${edgeNote ? (st.standIn?.from === 'local' ? 'The cloned voice did not answer, so Edge reads. ' : 'Edge was refused, so a local clone reads. ') : ''}making the ${ENGINES[prefs.engine] || prefs.engine} voice… ${secs} s`)
     // the local engine can be slow when the Mac is short of memory: offer the voice that is ready now
     if (prefs.engine === 'local' && secs >= 4 && (status.edge?.up || status.keys.count)) {
-      const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = status.edge?.up ? 'Read with EDGE now' : 'Read with LIVE now'
+      const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = status.edge?.up ? 'Read with Edge now' : 'Read with Speechify now'
       b.onclick = () => { setPref('engine', status.edge?.up ? 'edge' : 'live'); if (!st.playing) playAt(st.idx) }
       $('#rstatus').append(' ', b)
     }
@@ -457,7 +463,7 @@ async function playAt(i) {
     if (st.edgeRetry !== i) { st.edgeRetry = i; ev('edge retry', (r?.error || '').slice(0, 80)); return playAt(i) }
     st.edgeRetry = null; prefs.engine = 'local'; st.standIn = { i, from: 'edge' }; edgeNote = true; paint()
     ev('edge refused twice, LOCAL for one sentence')
-    say(`${r?.error || 'EDGE did not answer.'} This sentence with LOCAL.`)
+    say(`${r?.error || 'Edge did not answer.'} This sentence with a local clone.`)
     return playAt(i)
   }
   if (r?.ok && st.edgeRetry === i) st.edgeRetry = null
@@ -546,12 +552,13 @@ function stop(msg, why) {
 }
 
 export function toggle() {
+  if (sampling) { sampling.resume = true; return endSample() }       // v48: Play while a sample is heard: back to the book
   if (st.playing) {                     // pause: the sentence band stays, softly; Space again goes on from here
     ev('pause'); noteStop(); st.playing = false; st.clip = null; st.waiting = false; audio.pause(); paint(); return
   }
   if (!getView()) return say('Open a book first.')
   st.asked = performance.now(); st.p2s = null; st.p2sFrom = 'resume'           // v19 (R6): Play -> sound, measured here, given to the door
-  if (bookLang && prefs.engine === 'live' && !status.keys.count) return say('No Speechify key found. Choose the key file in Settings, or read with LOCAL.', true)
+  if (bookLang && prefs.engine === 'live' && !status.keys.count) return say('No Speechify key found. Choose the key file in Settings, or another voice.', true)
   st.playing = true; paint()
   // v24 (R6, the real stop of p. 320): Play while a page is still opening (a scanned page waits for its OCR) read the OLD
   // page, and the new page's load then stopped the reading after one sentence. Now Play waits for that page, says so,
@@ -588,6 +595,7 @@ export function start(engine) {
 // half stays a sentence of its own, so ⏮ still finds it); what was made for this page is asked again (the app's cache is
 // keyed by the text, so nothing already made is made twice)
 export function readFrom(doc, x, y) {
+  sampling = null
   if (!getView() || !prepare() || doc !== st.doc) return false
   const c = doc.caretRangeFromPoint?.(x, y)
   if (!c || c.startContainer.nodeType !== 3) return false
@@ -606,7 +614,7 @@ export function readFrom(doc, x, y) {
       st.made = new Map(); st.jobs = new Map(); st.gen = (st.gen || 0) + 1
     }
   }
-  if (prefs.engine === 'live' && !status.keys.count) { say('No Speechify key found. Choose the key file in Settings, or read with LOCAL.', true); return true }
+  if (prefs.engine === 'live' && !status.keys.count) { say('No Speechify key found. Choose the key file in Settings, or another voice.', true); return true }
   ev('play from the word clicked', JSON.stringify(st.sents[i].text.split(' ').slice(0, 3).join(' ')))
   st.asked = performance.now(); st.p2s = null; st.p2sFrom = 'click'
   st.playing = true; st.waiting = false; paint()
@@ -615,6 +623,7 @@ export function readFrom(doc, x, y) {
 }
 
 export function step(d) {
+  if (sampling) endSample()
   if (!getView() || !prepare()) return
   const i = Math.max(0, Math.min(st.sents.length - 1, st.idx + d))
   if (st.playing) playAt(i)
@@ -623,6 +632,7 @@ export function step(d) {
 
 // a new book, or the reader moved to another chapter by hand: reading stops
 export function reset() {
+  sampling = null
   stop('', 'a new book or view'); unlight(); st.doc = null; st.sents = []; st.idx = 0; st.loaded = false; st.stepped = false; st.made = new Map(); audio.removeAttribute('src')
 }
 // v18 (R6, strategy 19.12: "cache the first sentences of the page the moment a book or page opens (EDGE is free), so
@@ -673,7 +683,7 @@ function say(text, offerLocal) {
   const el = $('#rstatus')
   el.textContent = text || ''
   if (offerLocal && prefs.engine === 'live') {
-    const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = 'Read with LOCAL'
+    const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = 'Read with a local clone'
     b.onclick = () => { setPref('engine', 'local'); toggle() }
     el.append(' ', b)
   }
@@ -685,37 +695,14 @@ function paint() {
   b.setAttribute('aria-label', st.playing ? 'pause reading' : 'read aloud')
   $('#speedNow').textContent = label(prefs.speed)
   $('#slower').classList.toggle('end', prefs.speed === SPEEDS[0]); $('#faster').classList.toggle('end', prefs.speed === SPEEDS.at(-1))
-  const noKey = !status.keys.count
-  for (const e of document.querySelectorAll('[data-engine]')) {
-    e.classList.toggle('chosen', e.dataset.engine === prefs.engine)
-    if (e.dataset.engine === 'live') { e.classList.toggle('off', noKey); e.title = noKey ? 'no Speechify key found' : 'Speechify, Beatrice' }
-    if (e.dataset.engine === 'local') { e.classList.toggle('off', !status.engine.up); e.title = status.engine.up ? 'Voice Engine on this Mac' : 'the Voice Engine is not running' }
-    if (e.dataset.engine === 'edge') { e.classList.toggle('off', !status.edge?.up); e.title = status.edge?.up ? 'Microsoft Edge voice, free: ' + prefs.edgeVoice : 'the Voice Engine is not running' }
-  }
+  $('#voiceName').textContent = voiceNow().name
+  mark()
   // settings
   const k = status.keys
   $('#keyFile').textContent = k.file || 'no key file chosen'
   $('#keyLine').textContent = k.count ? `${k.count} keys, key ${k.inUse} in use (…${k.last4})` + (k.left < k.count ? `, ${k.count - k.left} at the limit` : '')
     : (k.file ? 'no Speechify key found in this file' : 'no Speechify key found')
-  const sel = $('#voiceSel')
-  const voices = status.engine.voices || []
-  sel.innerHTML = ''
-  for (const v of voices) sel.append(new Option(v[0].toUpperCase() + v.slice(1) + ' (cloned, local)', v, false, v === (prefs.voice || status.engine.current)))
-  if (!voices.length) sel.append(new Option('the Voice Engine is not running', ''))
-  for (const e of document.querySelectorAll('[data-model]')) { e.hidden = bookLang === 'hr'; e.classList.toggle('chosen', e.dataset.model === prefs.model) }
-  // v10 (R8): the Edge voices, the picks first (Croatian among them), then every other one by language
-  const es = $('#edgeSel'), ev = status.edge?.voices || []
-  es.innerHTML = ''
-  for (const v of ev) es.append(new Option(v.label, v.name, false, v.name === prefs.edgeVoice))
-  if (!ev.length) es.append(new Option('the Voice Engine is not running', ''))
-  if (ev.length && !ev.some(v => v.name === prefs.edgeVoice)) es.append(new Option(prefs.edgeVoice, prefs.edgeVoice, false, true))
-  // v33: the footer's voice, for the engine in use (LIVE has one voice: Beatrice)
-  const fv = $('#footVoice')
-  fv.innerHTML = ''
-  if (prefs.engine === 'edge') for (const o of es.options) fv.append(new Option(o.text, o.value, false, o.selected))
-  else if (prefs.engine === 'local') for (const o of sel.options) fv.append(new Option(o.text, o.value, false, o.selected))
-  else fv.append(new Option('Beatrice', '', false, true))
-  fv.disabled = prefs.engine === 'live'
+  for (const e of document.querySelectorAll('[data-model]')) e.classList.toggle('chosen', e.dataset.model === prefs.model)
   $('#edgeVer').textContent = status.edge?.version ? `edge-tts ${status.edge.version}` + (status.edge.repair ? ` · ${status.edge.repair}` : '') : ''
   $('#cachePath').textContent = status.cache || ''
   $('#cacheSize').textContent = mb(status.cacheBytes || 0)
@@ -728,6 +715,7 @@ function setPref(k, v, quiet) {
   if (prefs[k] === v) return
   const restart = !quiet && st.playing && (k === 'engine' || k === 'voice' || k === 'model' || (k === 'edgeVoice' && prefs.engine === 'edge'))
   prefs[k] = v
+  if (k !== 'speed' && !st.playing && st.loaded) hold()             // v48: paused: Play must not go on with the old voice's clip
   savePrefs()
   if (k === 'speed') { audio.playbackRate = v; st.clip = null; if (st.playing && st.loaded) ahead(st.idx) }   // v45: faster needs more made ahead
   paint()
@@ -760,13 +748,8 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   $('#speedBtn').onclick = e => { e.stopPropagation(); speedMenu.shown ? speedMenu.close() : openSpeed() }
   $('#slower').onclick = () => stepSpeed(-1)
   $('#faster').onclick = () => stepSpeed(1)
-  for (const e of document.querySelectorAll('[data-engine]')) e.onclick = () => setPref('engine', e.dataset.engine)
   for (const e of document.querySelectorAll('[data-model]')) e.onclick = () => setPref('model', e.dataset.model)
-  $('#voiceSel').onchange = e => setPref('voice', e.target.value)
-  flatSelect($('#voiceSel')); flatSelect($('#edgeSel')); flatSelect($('#footVoice'))
-  $('#footVoice').onchange = e => e.target.value && setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', e.target.value)
-  $('#edgeSel').onchange = e => e.target.value && setPref('edgeVoice', e.target.value)
-  $('#edgeSample').onclick = sample
+  initVoiceWindow({ ask, now: voiceNow, choose, sample, sampling: () => sampling })
   $('#chooseKey').onclick = async () => { const k = await ask({ type: 'chooseKeyFile' }); if (k) status.keys = k; paint() }
   $('#clearCache').onclick = async () => { const s = await ask({ type: 'clearCache' }); if (s?.keys) status = s; paint() }
   $('#showCache').onclick = () => ask({ type: 'showCache' })
@@ -779,23 +762,71 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   await refresh()
 }
 
-// v10 (R8): hear an Edge voice before choosing it: one sentence in its language, made and cached like any other
-async function sample() {
-  const v = $('#edgeSel').value
-  if (!v) return
-  if (st.playing) { st.playing = false; audio.pause(); paint() }
-  const hr = v.startsWith('hr-')
-  const text = hr ? 'Dobar dan. Ovo je glas koji će vam čitati knjigu.' : 'Hello. This is the voice that will read your book to you.'
-  const note = $('#edgeVer'), was = note.textContent
-  note.textContent = 'making the sample…'
-  const r = await ask({ type: 'sentence', text, engine: 'edge', voice: v, model: '', book: 'samples' })
-  note.textContent = r?.ok ? was : (r?.error || 'no answer')
-  if (!r?.ok) return
-  st.loaded = false; st.token++
-  if (nativeAudio) { audio.load(r.file, 1); audio.onended = null; audio.play().catch(() => {}) }
+// ---------- v48 (ER4): the voice in use, another one chosen, a voice heard before it is chosen (voicewindow.js) ----------
+const title = n => n.split(/[-_ ]+/).map(w => w[0]?.toUpperCase() + w.slice(1)).join(' ')
+function voiceNow() {                             // his choice, also while another engine stands in for one sentence
+  const p = pick(), id = p.engine === 'edge' ? p.edgeVoice : p.engine === 'live' ? p.live.id : p.voice
+  const name = p.engine === 'live' ? p.live.name : p.engine === 'local' ? title(id)
+    : id.split('-').pop().replace(/Neural$/, '').replace(/([a-z])([A-Z])/g, '$1 $2')
+  return { engine: p.engine, id, name, lang: bookLang }
+}
+// the reading held at its sentence, with nothing of the old voice left to go on with
+function hold() {
+  const s = st.sents[st.idx]
+  if (st.playing || (st.doc && s && onPage(range(s.s, s.e)))) st.stepped = true
+  st.token++; st.playing = false; st.waiting = false; st.loaded = false; st.clipOf = null; st.clip = null
+  cancelAnimationFrame(st.raf); audio.pause(); audio.removeAttribute('src'); light('mantra-word')
+}
+function goOn() { st.asked = performance.now(); st.p2s = null; st.playing = true; paint(); begin() }
+
+export async function choose(r) {
+  if (!bookLang && getView() && prepare()) await findLang(1)       // the choice belongs to the book's language
+  const now = voiceNow(), on = st.playing || !!sampling?.resume
+  if (now.engine === r.engine && now.id === r.id && !sampling && !st.standIn) return true
+  sampling = null; hold()
+  st.hurry = 0; st.standIn = null; st.edgeRetry = null
+  prefs.engine = r.engine
+  if (r.engine === 'edge') prefs.edgeVoice = r.id
+  else if (r.engine === 'live') prefs.live = { id: r.id, model: r.model, name: r.name }
+  else { prefs.voice = r.id; status.engine.langs = { ...status.engine.langs, [r.id]: r.lang } }
+  savePrefs(); paint(); say('')
+  ev('voice chosen', r.engine + ' ' + r.id)
+  if (on) goOn(); else warm()
+  return true
+}
+
+let sampling = null                               // { key, resume: the book was being read, sounding }
+function endSample() {
+  const s = sampling
+  sampling = null; audio.pause(); audio.removeAttribute('src')
+  if (s?.resume) goOn(); else paint()
+}
+export async function sample(r) {
+  const key = r.engine + '|' + r.id
+  if (sampling?.key === key) { endSample(); return true }
+  const me = { key, resume: st.playing || !!sampling?.resume, sounding: false }
+  if (sampling) audio.pause(); else hold()
+  sampling = me; paint(); mark('')
+  let a
+  if (r.engine === 'live' && r.preview) a = await ask({ type: 'preview', url: r.preview })       // Speechify's own, free
+  else {
+    const text = r.engine === 'local' && r.text ? firstSentence(r.text) : sampleText(r.lang)
+    // heard only: which model speaks the words of the recording; the voice's language stays what the engine says
+    const hr = r.engine === 'local' && (r.lang === 'hr' || (await ask({ type: 'language', text }))?.lang === 'hr')
+    a = await ask({ type: 'sentence', text, engine: r.engine, voice: r.id, model: r.engine === 'live' ? r.model : hr ? 'omnivoice' : prefs.model, book: 'samples' })
+  }
+  if (sampling !== me) return false
+  try {
+    if (!a?.ok) throw new Error(a?.error || 'no answer')
+    if (nativeAudio) { audio.load(a.file, 1); audio.onended = () => { if (sampling === me) endSample() }; await audio.play() }
+    if (sampling === me) { me.sounding = true; mark() }
+    return true
+  } catch (e) { if (sampling === me) { endSample(); mark(`${r.name}: ${e.message}`) } return false }
 }
 
 // v9 (R9): for the API door (reader.js window.mantraDoor)
-export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: modelOf(), voices: status.engine.voices, language: bookLang, speed: prefs.speed, sentence: st.idx, last_clip: st.lastClip ?? null, play_to_sound_ms: st.p2s ?? null, play_from: st.p2sFrom ?? null, events: events.slice(-30) } }
+export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: modelOf(), voices: status.engine.voices, language: bookLang, speed: prefs.speed, sentence: st.idx, sample: sampling?.key ?? null, last_clip: st.lastClip ?? null, play_to_sound_ms: st.p2s ?? null, play_from: st.p2sFrom ?? null, events: events.slice(-30) } }
 export function setEngine(e) { if (!['live', 'local', 'edge'].includes(e)) return false; setPref('engine', e); return true }
-export function setVoice(v) { if (!v) return false; setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', v); return true }
+export function setVoice(v) { if (!v) return false; if (prefs.engine === 'live') return chooseVoice('live', v); setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', v); return true }
+export async function chooseVoice(e, v) { const r = await voiceRow(e, v); return r ? choose(r) : false }
+export async function sampleVoice(e, v) { const r = await voiceRow(e, v); return r ? sample(r) : false }

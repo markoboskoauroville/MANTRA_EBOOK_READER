@@ -1,6 +1,7 @@
 // Speech.swift: the voice of the book (v3, Marko 19.12.2026: "book reader and book which reads you").
 // Two engines, one sentence at a time, each sentence's audio + word marks cached per book (never bought twice):
-//   live  = Speechify, voice Beatrice (beatrice_32, simba-3.2, the model his ears approved), word marks free with the audio.
+//   live  = Speechify, voice Beatrice (beatrice_32, simba-3.2, the model his ears approved) or, v48, any other of its voices
+//           (app/Voices.swift), word marks free with the audio.
 //   local = the Voice Engine on this Mac (the one API, http://127.0.0.1:8837 POST /say), a cloned voice; marks from the engine.
 //   edge  = (v10, R8) Microsoft Edge's neural voices, free, no key: also through the Voice Engine (/say engine "edge"), which
 //           holds edge-tts and upgrades it when Microsoft changes its token; marks are Edge's word boundaries on the words.
@@ -20,6 +21,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     static let models = ["simba-3.2"]          // approved by his ears (13.11.2026); a newer one only after his A/B
     /// the one mouth of this Mac; MANTRA_VOICE_URL = a stand-in mouth, only for tools/edge/test_edge_refused.py
     static let testURL = ProcessInfo.processInfo.environment["MANTRA_VOICE_URL"]
+    static let testCopy = testURL != nil || ProcessInfo.processInfo.environment["MANTRA_TEST_COPY"] != nil
     static let engineURL = testURL ?? "http://127.0.0.1:8837"
 
     private let d = UserDefaults.standard
@@ -99,6 +101,12 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         case "language":            // v47: the language of a page's text (ISO code), by the Mac itself
             let l = NLLanguageRecognizer.dominantLanguage(for: (b["text"] as? String) ?? "")
             reply(["lang": l?.rawValue ?? ""])
+        case "voices":              // v48 (ER4): every voice of one engine, for the search window (Voices.swift)
+            let e = (b["engine"] as? String) ?? ""
+            DispatchQueue.global(qos: .userInitiated).async { reply(self.voiceRows(e)) }
+        case "preview":
+            let u = (b["url"] as? String) ?? ""
+            DispatchQueue.global(qos: .userInitiated).async { reply(self.preview(u)) }
         case "sentence":
             let text = (b["text"] as? String) ?? ""
             let engine = (b["engine"] as? String) ?? "live"
@@ -117,22 +125,21 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         // the local engine: up, and its cloned voices
         if let data = get(Speech.engineURL + "/voices", timeout: 2),
            let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let voices = (j["voices"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            let all = j["voices"] as? [[String: Any]] ?? []
+            let voices = all.compactMap { $0["name"] as? String }
+            var langs: [String: String] = [:]       // v48: a clone's model follows the voice's own language
+            for v in all { if let n = v["name"] as? String, let l = v["language"] as? String { langs[n] = l } }
             let cur = (j["current"] as? [String: Any])?["voice"] as? String ?? ""
-            s["engine"] = ["up": true, "voices": voices, "current": cur]
+            s["engine"] = ["up": true, "voices": voices, "langs": langs, "current": cur]
         } else {
             s["engine"] = ["up": false, "voices": [String](), "current": ""]
         }
-        // v10 (R8): the Edge voices, through the same Voice Engine; the picks come first, Croatian among them
+        // v10 (R8): Edge, through the same Voice Engine (its voices: Voices.swift)
         if let data = get(Speech.engineURL + "/edge/voices", timeout: 6),
            let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let voices = (j["voices"] as? [[String: Any]] ?? []).compactMap { v -> [String: String]? in
-                guard let n = v["name"] as? String else { return nil }
-                return ["name": n, "label": (v["label"] as? String) ?? n, "lang": (v["lang"] as? String) ?? ""]
-            }
-            s["edge"] = ["up": true, "voices": voices, "version": (j["version"] as? String) ?? "", "repair": (j["repair"] as? String) ?? ""]
+            s["edge"] = ["up": true, "version": (j["version"] as? String) ?? "", "repair": (j["repair"] as? String) ?? ""]
         } else {
-            s["edge"] = ["up": false, "voices": [[String: String]](), "version": "", "repair": ""]
+            s["edge"] = ["up": false, "version": "", "repair": ""]
         }
         return s
     }
@@ -141,7 +148,8 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     func sentence(text: String, engine: String, voice: String, model: String, book: String) -> [String: Any] {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return ["ok": false, "error": "empty sentence"] }
-        let who = engine == "live" ? "live|\(Speech.voiceID)|\(Speech.models[0])" : engine == "edge" ? "edge2|\(voice)" : "local2|\(voice)|\(model)"
+        let liveVoice = voice.isEmpty ? Speech.voiceID : voice, liveModel = model.hasPrefix("simba") ? model : Speech.models[0]
+        let who = engine == "live" ? "live|\(liveVoice)|\(liveModel)" : engine == "edge" ? "edge2|\(voice)" : "local2|\(voice)|\(model)"
         let dir = cacheRoot.appendingPathComponent(String(hash(book).prefix(16)))
         let base = dir.appendingPathComponent(String(hash(who + "\n" + text).prefix(24)))
         let mp3 = base.appendingPathExtension("mp3"), js = base.appendingPathExtension("json")
@@ -150,7 +158,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
            let marks = try? JSONSerialization.jsonObject(with: m) {
             return ["ok": true, "file": mp3.path, "marks": marks, "cached": true]
         }
-        let made = engine == "live" ? speechify(text) : engine == "edge" ? edge(text, voice: voice) : local(text, voice: voice, model: model)
+        let made = engine == "live" ? speechify(text, voice: liveVoice, model: liveModel) : engine == "edge" ? edge(text, voice: voice) : local(text, voice: voice, model: model)
         guard let r = made.0 else { return ["ok": false, "error": made.1 ?? "no audio", "allSpent": made.1 == Speech.allSpent] }
         let (audio, marks) = r
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -161,8 +169,8 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
 
     static let allSpent = "Every Speechify key is at its limit."
 
-    /// Speechify: the key in use; on 401/402/403/429 the next key, until one works or none is left.
-    private func speechify(_ text: String) -> ((Data, [[String: Double]])?, String?) {
+    /// Speechify: the key in use; on 401/402/403/429 the next key, until one works or none is left (error = no key to ask with).
+    func withKey(_ build: (String) -> URLRequest) -> (data: Data?, code: Int, error: String?) {
         while true {
             let key: String? = q.sync {
                 loadKeys()
@@ -170,23 +178,33 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
                 if spent.contains(keyIndex), let n = keys.indices.first(where: { !spent.contains($0) }) { keyIndex = n; d.set(n, forKey: "speechifyKeyIndex") }
                 return spent.contains(keyIndex) ? nil : keys[keyIndex]
             }
-            guard let key else { return (nil, q.sync { keys.isEmpty } ? "No Speechify key found." : Speech.allSpent) }
+            guard let key else { return (nil, 0, q.sync { keys.isEmpty } ? "No Speechify key found." : Speech.allSpent) }
+            var req = build(key)
+            req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+            let (data, code) = send(req)
+            if [401, 402, 403, 429].contains(code) {
+                q.sync {                           // v48: only the key that was refused (another call may have moved on already)
+                    if let i = keys.firstIndex(of: key) { spent.insert(i); NSLog("[Speech] Speechify key %d of %d refused (%d), the next one", i + 1, keys.count, code) }
+                }
+                continue
+            }
+            return (data, code, nil)
+        }
+    }
+
+    private func speechify(_ text: String, voice: String, model: String) -> ((Data, [[String: Double]])?, String?) {
+        let r = withKey { _ in
             var req = URLRequest(url: Speech.speechifyURL, timeoutInterval: 120)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: ["input": text, "voice_id": Speech.voiceID,
-                                                                        "model": Speech.models[0], "audio_format": "mp3"])
-            let (data, code) = send(req)
-            if [401, 402, 403, 429].contains(code) {
-                q.sync { _ = spent.insert(keyIndex); NSLog("[Speech] Speechify key %d of %d refused (%d), the next one", keyIndex + 1, keys.count, code) }
-                continue
-            }
-            guard code == 200, let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let b64 = j["audio_data"] as? String, let audio = Data(base64Encoded: b64), !audio.isEmpty
-            else { return (nil, code == 0 ? "Speechify cannot be reached." : "Speechify answered \(code).") }
-            return ((audio, Speech.flatMarks(j["speech_marks"], count: text.utf16.count)), nil)
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["input": text, "voice_id": voice, "model": model, "audio_format": "mp3"])
+            return req
         }
+        if let e = r.error { return (nil, e) }
+        guard r.code == 200, let data = r.data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let b64 = j["audio_data"] as? String, let audio = Data(base64Encoded: b64), !audio.isEmpty
+        else { return (nil, r.code == 0 ? "Speechify cannot be reached." : "Speechify answered \(r.code).") }
+        return ((audio, Speech.flatMarks(j["speech_marks"], count: text.utf16.count)), nil)
     }
 
     /// Speechify speech marks (nested chunks) to [{s, e, t}]: character offsets into the text, start in seconds.
@@ -276,13 +294,13 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         return out
     }
 
-    private func get(_ s: String, timeout: Double) -> Data? {
+    func get(_ s: String, timeout: Double) -> Data? {
         guard let u = URL(string: s) else { return nil }
         let (data, code) = send(URLRequest(url: u, timeoutInterval: timeout))
         return code == 200 ? data : nil
     }
 
-    private func hash(_ s: String) -> String { SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
+    func hash(_ s: String) -> String { SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
 
     private func folderSize(_ u: URL) -> Int {
         guard let e = FileManager.default.enumerator(at: u, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
