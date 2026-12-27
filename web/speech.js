@@ -13,6 +13,7 @@ import { scanLight } from './scan.js'
 import { flatList } from './flatselect.js'
 import { initVoiceWindow, voiceRow, countChoice, mark } from './voicewindow.js'
 import { sampleText, firstSentence } from './samples.js'
+import { initPrepare, prepLook, prepReset } from './prepare.js'
 import { SPEEDS, onScale, label, next } from './speeds.js'
 
 const $ = s => document.querySelector(s)
@@ -338,6 +339,14 @@ function ahead(i) {
 const CLONE_AHEAD = 40
 const texts = new Map()                           // book|section -> its sentences
 let plan = 0
+async function sectionTexts(n) {
+  const key = getBook() + '|' + n, s = getView()?.book?.sections?.[n]
+  if (!s?.createDocument) return []
+  try { if (!texts.has(key)) texts.set(key, build(await s.createDocument()).sents.map(x => x.text)) } catch { return [] }
+  return texts.get(key)
+}
+// v50 (ER2c): the cloned voice he chose and its model, null with Edge or Speechify
+const cloneNow = () => pick().engine === 'local' ? { voice: prefs.voice, model: croatian() ? 'omnivoice' : prefs.model } : null
 async function aheadClone(i) {
   const my = ++plan, book = getBook(), hr = modelOf() === 'omnivoice'
   let left = hr ? CLONE_AHEAD : aheadLocal * Math.max(1, Math.ceil(prefs.speed))
@@ -350,10 +359,9 @@ async function aheadClone(i) {
   const sections = getView()?.book?.sections || []
   for (let n = st.section + 1; hr && left > 0 && n < sections.length; n++) {
     if (sections[n]?.linear === 'no' || !sections[n]?.createDocument) continue
-    const key = book + '|' + n
-    try { if (!texts.has(key)) texts.set(key, build(await sections[n].createDocument()).sents.map(x => x.text)) } catch { continue }
+    const all = await sectionTexts(n)
     if (my !== plan || prefs.engine !== 'local' || book !== getBook()) return
-    const some = texts.get(key).slice(0, left)
+    const some = all.slice(0, left)
     preMake(some); left -= some.length
   }
 }
@@ -480,7 +488,7 @@ async function playAt(i) {
     audio.playbackRate = prefs.speed
   }
   const doc = st.doc
-  audio.onended = () => { clipDone(i, my); if (st.idx === i && st.doc === doc && st.playing && my === st.token) playAt(i + 1) }
+  audio.onended = () => { clipDone(i, my); if (st.idx === i && st.doc === doc && st.playing && my === st.token) { ev('clip end'); playAt(i + 1) } }
   st.loaded = true; st.clipOf = { doc, i }
   if (!st.playing) return                       // paused while it was being made: Space plays it
   try { await audio.play() } catch (e) { if (my === st.token) return failed({ error: 'The sound could not start: ' + e.message }) }
@@ -632,7 +640,7 @@ export function step(d) {
 
 // a new book, or the reader moved to another chapter by hand: reading stops
 export function reset() {
-  sampling = null
+  sampling = null; prepReset()
   stop('', 'a new book or view'); unlight(); st.doc = null; st.sents = []; st.idx = 0; st.loaded = false; st.stepped = false; st.made = new Map(); audio.removeAttribute('src')
 }
 // v18 (R6, strategy 19.12: "cache the first sentences of the page the moment a book or page opens (EDGE is free), so
@@ -696,6 +704,7 @@ function paint() {
   $('#speedNow').textContent = label(prefs.speed)
   $('#slower').classList.toggle('end', prefs.speed === SPEEDS[0]); $('#faster').classList.toggle('end', prefs.speed === SPEEDS.at(-1))
   $('#voiceName').textContent = voiceNow().name
+  prepLook()
   mark()
   // settings
   const k = status.keys
@@ -750,8 +759,9 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   $('#faster').onclick = () => stepSpeed(1)
   for (const e of document.querySelectorAll('[data-model]')) e.onclick = () => setPref('model', e.dataset.model)
   initVoiceWindow({ ask, now: voiceNow, choose, sample, sampling: () => sampling })
+  initPrepare({ ask, view: getView, book: getBook, clone: cloneNow, texts: sectionTexts, ready: async () => { if (!bookLang && prepare()) await findLang(1) } })
   $('#chooseKey').onclick = async () => { const k = await ask({ type: 'chooseKeyFile' }); if (k) status.keys = k; paint() }
-  $('#clearCache').onclick = async () => { const s = await ask({ type: 'clearCache' }); if (s?.keys) status = s; paint() }
+  $('#clearCache').onclick = async () => { prepReset(); const s = await ask({ type: 'clearCache' }); if (s?.keys) status = s; paint() }
   $('#showCache').onclick = () => ask({ type: 'showCache' })
   $('#settingsLink').onclick = () => settings(true)
   $('#closeSettings').onclick = () => settings(false)

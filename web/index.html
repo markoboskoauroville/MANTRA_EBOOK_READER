@@ -60,6 +60,14 @@
   #modeSw{flex:none;display:inline-flex;gap:6px}
   footer.mode-book .au, footer.mode-audio .bk{display:none !important}
   footer.mode-audio #rstatus{flex:1;max-width:none}
+  /* v50 (ER2c): 'Prepare this chapter' (prepare.js); in READ only its line, while it runs */
+  #prep{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:10px}
+  #prep[hidden],footer.mode-book #prep:not(.run),footer.mode-book #prepBtn{display:none}
+  #prepBtn{flex:none;background:none;border:0;border-bottom:1px solid var(--ln);padding:4px 2px;color:var(--mu);font:500 13px var(--sans);cursor:pointer;white-space:nowrap}
+  #prepBtn:hover{color:#fff} #prep.run #prepBtn{color:#e9853b;border-color:#e9853b}
+  #prepBtn:disabled{color:#e9853b;border-color:transparent;cursor:default}
+  #prepLine{font:12px var(--mono);color:var(--mu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #toc a.prepared::after{content:"prepared";float:right;margin-left:8px;font:11px/20px var(--mono);color:#e9853b}
   /* v48 (ER4): one Voice button and its search window (voicewindow.js) */
   #voiceBtn{display:inline-flex;align-items:center;gap:8px;max-width:260px;background:none;border:0;border-bottom:1px solid var(--ln);padding:4px 2px;color:var(--ac2);font:500 13px var(--sans);cursor:pointer}
   #voiceBtn:hover{color:#fff}
@@ -172,6 +180,7 @@
     <span id="speedWrap"><a class="rk" id="slower" title="slower ( - )">−</a><a class="rk" id="speedBtn" title="reading speed: the whole scale"><span id="speedNow">1.0×</span><span class="fl-chev">⌄</span></a><a class="rk" id="faster" title="faster ( + )">+</a></span>
     <button id="voiceBtn" title="the voice of the book: search all voices"><span class="mp-label">Voice</span><span id="voiceName"></span><span class="fl-chev">⌄</span></button>
   </div>
+  <span id="prep" hidden><button id="prepBtn" title="make every sentence of this chapter with the cloned voice now, then it plays without waiting"></button><span id="prepLine"></span></span>
   <span id="rstatus" class="au"></span>
   <a class="mp-link k bk" id="prevCh" title="previous chapter (↑)">« chapter</a>
   <a class="mp-link k bk" id="prev" title="previous page (←)">‹ back</a>

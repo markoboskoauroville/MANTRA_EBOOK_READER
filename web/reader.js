@@ -6,6 +6,7 @@ import './foliate/view.js'
 import { makeScanBook } from './scan.js'
 import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook, chooseVoice, sampleVoice } from './speech.js'
 import { voiceWindow, filterVoices, voicesState, rateVoice, pressStar } from './voicewindow.js'
+import { prepLook, prepStart, prepStop, prepState, prepContents } from './prepare.js'
 import { startOutStrip, openOut } from './outstrip.js'
 import { flatSelect, closeAll } from './flatselect.js'
 
@@ -104,6 +105,7 @@ function relocate({ detail }) {
   const { fraction = 0, tocItem, location, cfi } = detail
   readRelocate()                               // v24 (R6): a page that was opening is now laid out (Play may wait on it)
   readWarm()                                   // v18 (R6): the page's first sentences made now, so Play sounds at once
+  prepLook()                                   // v50 (ER2c): is the chapter shown prepared?
   $('#bar i').style.width = (fraction * 100).toFixed(2) + '%'
   const pct = Math.round(fraction * 100) + '%'
   const label = tocItem?.label?.trim() ?? ''
@@ -292,6 +294,7 @@ window.mantraMenu = async name => {
   if (name === 'close') return true
   if (name === 'out') { await openOut(); return true }
   if (name === 'speed') { setMode('audio', 'door'); openSpeed(); return true }
+  if (name === 'contents') { $('#toc').classList.add('show'); $('#tocLink').classList.add('here'); return true }
   if (name === 'voice') { setMode('audio', 'door'); voiceWindow(true); return true }   // v48
   const ids = { ocr: '#ocrLang' }
   if (!ids[name]) return false
@@ -395,7 +398,7 @@ window.mantraDoor = {
   state() {
     const loc = view?.lastLocation
     return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? -1) + 1,
-             pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), mode, mode_log: modeLog, presses: pressLog, ...doorState() }
+             pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), mode, mode_log: modeLog, presses: pressLog, prepare: prepState(), ...doorState() }
   },
   // v44: the open page as it is read, one entry per paragraph (tests: the reading order without looking at the screen)
   text() {
@@ -419,6 +422,8 @@ window.mantraDoor = {
   voiceRate: rateVoice,
   voicePress: pressStar,
   voiceSample: sampleVoice,
+  prepare(on) { return on ? prepStart() : prepStop() },            // v50 (ER2c)
+  contents: prepContents,
   speed(v) { return setSpeed(v) },
   stepSpeed(d) { return stepSpeed(d) },
 }

@@ -30,6 +30,11 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     private var spent = Set<Int>()
     private var keysLoadedFrom = ""
     private let q = DispatchQueue(label: "speech.keys")
+    private lazy var preparing = Prepare(self)  // v50 (ER2c): a whole chapter made before it is read (Prepare.swift)
+    private let cloneLock = NSLock()
+    private var cloneAsked = 0, cloneLast = Date.distantPast
+    /// v50: the reading waits for the clone now, or did a moment ago (it asks sentence after sentence)
+    var cloneBusy: Bool { cloneLock.lock(); defer { cloneLock.unlock() }; return cloneAsked > 0 || Date().timeIntervalSince(cloneLast) < 1.5 }
 
     var cacheRoot: URL { URL(fileURLWithPath: Speech.cacheRootPath) }
     static var cacheRootPath: String {
@@ -113,6 +118,17 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         case "preview":
             let u = (b["url"] as? String) ?? ""
             DispatchQueue.global(qos: .userInitiated).async { reply(self.preview(u)) }
+        case "prepare":             // v50 (ER2c)
+            preparing.start(id: (b["id"] as? NSNumber)?.intValue ?? 0, texts: (b["texts"] as? [String]) ?? [], voice: (b["voice"] as? String) ?? "",
+                            model: (b["model"] as? String) ?? "", book: (b["book"] as? String) ?? "book", web: m.webView)
+            reply([:])
+        case "prepareStop": preparing.stop(); reply([:])
+        case "have":                // how many of these sentences the clone has made already
+            let texts = (b["texts"] as? [String]) ?? [], voice = (b["voice"] as? String) ?? "", model = (b["model"] as? String) ?? "", book = (b["book"] as? String) ?? "book"
+            DispatchQueue.global().async { reply(["done": texts.filter { self.has($0, voice: voice, model: model, book: book) }.count]) }
+        case "prepared":
+            reply(["sections": prepared(book: (b["book"] as? String) ?? "book", who: (b["who"] as? String) ?? "",
+                                        section: (b["section"] as? NSNumber)?.intValue, on: (b["on"] as? Bool) ?? true)])
         case "sentence":
             let text = (b["text"] as? String) ?? ""
             let engine = (b["engine"] as? String) ?? "live"
@@ -151,19 +167,29 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     // MARK: one sentence: from the cache, or made now
-    func sentence(text: String, engine: String, voice: String, model: String, book: String) -> [String: Any] {
+    func bookDir(_ book: String) -> URL { cacheRoot.appendingPathComponent(String(hash(book).prefix(16))) }
+    private func clip(_ who: String, _ text: String, _ book: String) -> URL { bookDir(book).appendingPathComponent(String(hash(who + "\n" + text).prefix(24))) }
+    func has(_ text: String, voice: String, model: String, book: String) -> Bool {
+        let base = clip("local2|\(voice)|\(model)", text, book)
+        return ["mp3", "json"].allSatisfy { FileManager.default.fileExists(atPath: base.appendingPathExtension($0).path) }
+    }
+
+    /// ahead = asked by Prepare, not by the reading
+    func sentence(text: String, engine: String, voice: String, model: String, book: String, ahead: Bool = false) -> [String: Any] {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return ["ok": false, "error": "empty sentence"] }
         let liveVoice = voice.isEmpty ? Speech.voiceID : voice, liveModel = model.hasPrefix("simba") ? model : Speech.models[0]
         let who = engine == "live" ? "live|\(liveVoice)|\(liveModel)" : engine == "edge" ? "edge2|\(voice)" : "local2|\(voice)|\(model)"
-        let dir = cacheRoot.appendingPathComponent(String(hash(book).prefix(16)))
-        let base = dir.appendingPathComponent(String(hash(who + "\n" + text).prefix(24)))
+        let dir = bookDir(book), base = clip(who, text, book)
         let mp3 = base.appendingPathExtension("mp3"), js = base.appendingPathExtension("json")
         // v9 (R9, R6 point 4): the clip is handed over as its FILE (played natively on the chosen device), never as base64
         if FileManager.default.fileExists(atPath: mp3.path), let m = try? Data(contentsOf: js),
            let marks = try? JSONSerialization.jsonObject(with: m) {
             return ["ok": true, "file": mp3.path, "marks": marks, "cached": true]
         }
+        let counts = engine == "local" && !ahead
+        if counts { cloneLock.lock(); cloneAsked += 1; cloneLock.unlock() }
+        defer { if counts { cloneLock.lock(); cloneAsked -= 1; cloneLast = Date(); cloneLock.unlock() } }
         let made = engine == "live" ? speechify(text, voice: liveVoice, model: liveModel) : engine == "edge" ? edge(text, voice: voice) : local(text, voice: voice, model: model)
         guard let r = made.0 else { return ["ok": false, "error": made.1 ?? "no audio", "allSpent": made.1 == Speech.allSpent] }
         let (audio, marks) = r

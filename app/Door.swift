@@ -12,6 +12,8 @@
 //   POST /voices/choose {engine, voice}, /voices/sample {engine, voice} (again = stop)
 //   v49 his stars: POST /voices/rate {engine, voice, stars: 1-10, 0 = none} or {.., press: n} (a click on the page's n-th star);
 //   GET /voices/ratings  stars and choices as kept in the file
+//   v50 POST /prepare {on: true|false}  every sentence of the chapter shown made with the cloned voice (/state prepare: running,
+//   done, total, left_s, waiting); GET /contents  the contents list with its prepared chapters
 //   POST /speed {speed: 0.8 to 4, on the scale of web/speeds.js} or {step: 1 | -1}   (v45)
 //   POST /device {name}         output device by name or uid; "" or "default" = the Mac's default
 //   POST /strip {db?, mute?}    the output strip's volume (dB, -60 = off) and mute
@@ -102,6 +104,9 @@ final class Door {
         case ("GET", "/state"), ("GET", "/status"), ("GET", "/health"): withState()
         case ("GET", "/text"):      // v44: the open page in reading order, one entry per paragraph
             page("window.mantraDoor.text()") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "no page is open"]) }
+        case ("GET", "/contents"):  // v50 (ER2c)
+            page("window.mantraDoor.contents()") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "no book is open"]) }
+        case ("POST", "/prepare"): pageCall("window.mantraDoor.prepare(\((a["on"] as? Bool) ?? true))")
         case ("GET", "/devices"): done(["ok": true, "devices": au.devices(), "device": au.deviceName])
         case ("POST", "/open"):
             guard let p = a["path"] as? String, FileManager.default.fileExists(atPath: (p as NSString).expandingTildeInPath)
@@ -160,9 +165,9 @@ final class Door {
             guard au.setDevice(n) else { return done(["ok": false, "message": "no such output; GET /devices lists them", "devices": au.devices()]) }
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
-        case ("POST", "/menu"):     // v14: open a flat menu (out | speed | voice | ocr | close) for a picture of it OPEN
+        case ("POST", "/menu"):     // v14: open a flat menu (out | speed | voice | ocr | contents | close) for a picture of it OPEN
             let n = ((a["name"] as? String) ?? "").lowercased()
-            guard ["out", "speed", "voice", "ocr", "close"].contains(n) else { return done(["ok": false, "message": "name: out, speed, voice, ocr or close"]) }
+            guard ["out", "speed", "voice", "ocr", "contents", "close"].contains(n) else { return done(["ok": false, "message": "name: out, speed, voice, ocr, contents or close"]) }
             reader?.webView.evaluateJavaScript("window.mantraMenu && window.mantraMenu(\(Door.js(n)))", completionHandler: nil)
             done(["ok": true, "menu": n])
         case ("POST", "/strip"):
@@ -170,7 +175,7 @@ final class Door {
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /state /text /devices /voices /voices/ratings; POST /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
+            done(["ok": false, "message": "GET /state /text /contents /devices /voices /voices/ratings; POST /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /prepare {on} /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 
