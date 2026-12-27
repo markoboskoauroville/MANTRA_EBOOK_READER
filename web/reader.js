@@ -2,11 +2,13 @@
 // Swift (app/Reader.swift) calls window.mantraOpen(url, name, key, lastCfi, fontSize); this page posts
 // {type:'open'} and {type:'place', key, cfi, fraction} back through webkit.messageHandlers.mantra.
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
+import './polyfill.js'
 import './foliate/view.js'
 import { makeScanBook } from './scan.js'
 import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook, chooseVoice, sampleVoice } from './speech.js'
 import { voiceWindow, filterVoices, voicesState, rateVoice, pressStar } from './voicewindow.js'
 import { prepLook, prepStart, prepStop, prepState, prepContents } from './prepare.js'
+import { initSelect, watchSelect, selected, selectPage, select, words } from './select.js'
 import { startOutStrip, openOut } from './outstrip.js'
 import { flatSelect, closeAll } from './flatselect.js'
 
@@ -158,6 +160,8 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   $('#page').append(view)
   key = bookKey || name || ''
   try {
+    // v51: pdf.js's worker gets the functions this Mac's web engine lacks (foliate/pdf.js names the worker when it is loaded)
+    if (/\.pdf$/i.test(name || '')) { await import('./foliate/pdf.js'); globalThis.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./pdfworker.js', import.meta.url).toString() }
     await view.open(file)
   } catch (e) {
     view.remove(); view = null
@@ -177,7 +181,7 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   view.addEventListener('relocate', relocate)
   if (native) view.addEventListener('external-link', e => { e.preventDefault(); post({ type: 'link', href: e.detail.href_ }) })
   view.addEventListener('load', ({ detail: { doc } }) => {
-    doc.addEventListener('keydown', keys)
+    doc.addEventListener('keydown', keys); watchSelect(doc)
     doc.addEventListener('mousedown', pageDown); doc.addEventListener('click', pageClick); doc.addEventListener('dblclick', pageDouble)   // v26
     doc.addEventListener('contextmenu', pageBack); doc.addEventListener('wheel', pageWheel, { passive: false })   // v37
     readOnLoad(); readWarm()
@@ -321,7 +325,7 @@ window.mantraFont = setFont
 const u = new URLSearchParams(location.search).get('url')
 if (u) open(u, decodeURIComponent(u.split('/').pop()), u)
 initSpeech(() => view, () => voiceKey, savePlace).finally(() => post({ type: 'ready' }))
-startOutStrip()
+startOutStrip(); initSelect(() => view)
 
 // v9 (R9): the API door (app/Door.swift, 127.0.0.1:8974) works the reader through these, the same calls as the keys
 // ---------- v26 (Marko 19.12 18:13): a click on the page pauses / plays, a double click shows the page alone, full screen ----------
@@ -395,9 +399,11 @@ window.mantraFull = on => {                                     // the app: the 
 $('#fullLink').onclick = () => setFull(!full)
 
 window.mantraDoor = {
+  selected, selectPage, select, words,                              // v51 (ER3)
+  async view(v) { await switchView(v); return scan?.view === v },
   state() {
     const loc = view?.lastLocation
-    return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? -1) + 1,
+    return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: (view?.renderer?.getContents?.()?.[0]?.index ?? view?.renderer?.index ?? -1) + 1,
              pages: view?.book?.sections?.length || 0, fraction: loc?.fraction ?? 0, fullscreen: full, bare: document.body.classList.contains('bare'), mode, mode_log: modeLog, presses: pressLog, prepare: prepState(), ...doorState() }
   },
   // v44: the open page as it is read, one entry per paragraph (tests: the reading order without looking at the screen)

@@ -79,11 +79,11 @@ const audio = nativeAudio ? (() => {
     set playbackRate(r) { a.rate = r; nativeAudio.postMessage({ type: 'rate', rate: r }) },
     get playbackRate() { return a.rate },
     set onended(f) { a.onended = f },
-    load(file, rate) { a.file = file; a.rate = rate; a.started = false; a.t = 0; a.at = performance.now() },
+    load(file, rate, from = 0) { a.file = file; a.rate = rate; a.started = false; a.from = a.t = from; a.at = performance.now() },
     get src() { return a.file },
     async play() {
       if (!a.file) throw new Error('nothing loaded')
-      const r = await nativeAudio.postMessage(a.started ? { type: 'resume' } : { type: 'play', file: a.file, rate: a.rate })
+      const r = await nativeAudio.postMessage(a.started ? { type: 'resume' } : { type: 'play', file: a.file, rate: a.rate, from: a.from })
       if (r && r.ok === false) throw new Error(r.error || 'the sound could not start')
       a.started = true; a.playing = true; a.at = performance.now()
     },
@@ -219,8 +219,10 @@ const ev = (what, more = '') => { events.push(`${new Date().toISOString().slice(
 // ---------- the player ----------
 function current() {
   const view = getView()
-  const c = view?.renderer?.getContents?.()?.[0]
-  return c ? { doc: c.doc, index: c.index } : null
+  // v51: two PDF pages side by side: the one clicked, else the first with text (the left half can be an empty page)
+  const all = view?.renderer?.getContents?.() ?? []
+  const c = all.length < 2 ? all[0] : all.find(c => c.doc === st.wanted) ?? all.find(c => c.doc?.body?.textContent.trim()) ?? all[0]
+  return c ? { doc: c.doc, index: c.index ?? view.renderer.index } : null       // a PDF's page is not numbered by foliate
 }
 
 function prepare() {
@@ -415,7 +417,8 @@ function noteStop() {
   st.lastStop = { book: getBook(), section: st.section, idx: st.idx, texts: st.sents.slice(st.idx, st.idx + 2).map(x => x.text) }
 }
 
-async function playAt(i) {
+// v51: from = a place in the section's text inside sentence i: its clip starts at that word
+async function playAt(i, from = -1) {
   const my = ++st.token
   audio.pause()
   cancelAnimationFrame(st.raf)
@@ -479,8 +482,9 @@ async function playAt(i) {
   if (!edgeNote) say('')
   edgeNote = false
   st.marks = (r.marks || []).map(m => ({ t: m.t, a: s.map[Math.min(m.s, s.map.length - 1)], b: s.map[Math.min(m.e, s.map.length - 1)] }))
-  st.w = -1
-  if (nativeAudio) audio.load(r.file, prefs.speed)            // v9: the clip's file, played by the app on the chosen device
+  const first = from < 0 ? -1 : st.marks.findIndex(m => m.b > from)
+  st.w = first > 0 ? first - 1 : -1
+  if (nativeAudio) audio.load(r.file, prefs.speed, first > 0 ? st.marks[first].t : 0)            // v9: the clip's file, played by the app on the chosen device
   else {
     const bytes = Uint8Array.from(atob(r.audio), c => c.charCodeAt(0))
     if (audio.src) URL.revokeObjectURL(audio.src)
@@ -496,7 +500,7 @@ async function playAt(i) {
     st.p2s = Math.round(performance.now() - st.asked); st.p2sFrom = r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made now'
     console.log(`[speech] Play -> sound ${st.p2s} ms (${st.p2sFrom})`)
   }
-  ev('sound', `${r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made ' + took.toFixed(1) + ' s'}`)
+  ev('sound', `${r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made ' + took.toFixed(1) + ' s'}${first > 0 ? ', from the word' : ''}`)
   st.clip = { t0: performance.now(), speed: prefs.speed, late: 0 }
   tick(my)
 }
@@ -603,7 +607,7 @@ export function start(engine) {
 // half stays a sentence of its own, so ⏮ still finds it); what was made for this page is asked again (the app's cache is
 // keyed by the text, so nothing already made is made twice)
 export function readFrom(doc, x, y) {
-  sampling = null
+  sampling = null; st.wanted = doc
   if (!getView() || !prepare() || doc !== st.doc) return false
   const c = doc.caretRangeFromPoint?.(x, y)
   if (!c || c.startContainer.nodeType !== 3) return false
@@ -615,19 +619,29 @@ export function readFrom(doc, x, y) {
   let i = st.sents.findIndex(t => off < t.e)
   if (i < 0) return false
   const t = st.sents[i]
-  if (off > t.s) {
-    while (off < t.e && /\s/.test(str[off])) off++
+  if (off > t.s) while (off < t.e && /\s/.test(str[off])) off++
+  if (off > t.s && off < t.e && nativeAudio) {      // v51 (Q95): the sentence is made already: its clip, from this word
+    const token = st.token
+    ask({ type: 'sentence', ready: true, text: t.text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: modelOf(), book: getBook() })
+      .catch(() => null).then(r => { if (st.sents[i] === t && st.token === token) go(r?.ok ? off : -1) })
+    return true
+  }
+  return go(-1)
+
+  function go(from) {
+  if (off > t.s && from < 0) {
     if (off < t.e) {
       st.sents.splice(i, 1, sentence(str, t.s, off), sentence(str, off, t.e)); i++
       st.made = new Map(); st.jobs = new Map(); st.gen = (st.gen || 0) + 1
     }
   }
   if (prefs.engine === 'live' && !status.keys.count) { say('No Speechify key found. Choose the key file in Settings, or another voice.', true); return true }
-  ev('play from the word clicked', JSON.stringify(st.sents[i].text.split(' ').slice(0, 3).join(' ')))
+  ev('play from the word clicked', JSON.stringify(str.slice(from < 0 ? st.sents[i].s : from, t.e).split(/\s+/).slice(0, 3).join(' ')))
   st.asked = performance.now(); st.p2s = null; st.p2sFrom = 'click'
   st.playing = true; st.waiting = false; paint()
-  playAt(i)
+  playAt(i, from)
   return true
+  }
 }
 
 export function step(d) {

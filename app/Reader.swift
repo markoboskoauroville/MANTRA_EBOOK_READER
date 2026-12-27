@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 import WebKit
 
 final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKURLSchemeHandler {
-    private(set) var webView: WKWebView!
+    private(set) var webView: BookWebView!
     var onTitle: ((String) -> Void)?
     var onDragBar: (([String: Any]) -> Void)?
     var onFullScreen: ((Bool) -> Void)?                  // v26: the page asks for full screen on / off
@@ -31,7 +31,7 @@ final class Reader: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUR
         c.userContentController.addScriptMessageHandler(NativeAudio.shared, contentWorld: .page, name: "audio")   // v9: sound out on the chosen device
         c.mediaTypesRequiringUserActionForPlayback = []
         c.preferences.setValue(true, forKey: "developerExtrasEnabled")
-        webView = WKWebView(frame: .zero, configuration: c)
+        webView = BookWebView(frame: .zero, configuration: c)
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
         webView.allowsMagnification = false

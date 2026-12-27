@@ -358,7 +358,7 @@ export function layout(page, neighbours = []) {
     l.words.forEach((w, k) => words.push({ t: w.t, say: w.t, x: w.x, y: w.y, w: w.w, h: w.h, line: li, sep: k < l.words.length - 1 ? ' ' : '\n' }))
     if (l.caption) {                                  // v7: "(0.27) Anterior view" is said "Figure 0.27. Anterior view"
       const f = words[words.length - l.words.length], m = CAPTION.exec(l.t)
-      if (f && m && f.t.includes(m[1])) f.say = 'Figure ' + m[1] + '.'
+      if (f && m && f.t.includes(m[1])) { f.p = f.t; f.say = 'Figure ' + m[1] + '.' }
     }
     prev = l
   })
@@ -387,7 +387,7 @@ export function pageHTML({ page, words, img, lang, n }) {
   for (const w of words) {
     const fs = Math.max(4, w.h * 0.78)
     svg += `<text x="${w.x.toFixed(1)}" y="${(w.y + w.h * 0.8).toFixed(1)}" font-size="${fs.toFixed(1)}" textLength="${Math.max(1, w.w).toFixed(1)}"`
-      + ` lengthAdjust="spacingAndGlyphs" data-b="${w.x.toFixed(1)},${w.y.toFixed(1)},${w.w.toFixed(1)},${w.h.toFixed(1)}" data-l="${w.line}">`
+      + ` lengthAdjust="spacingAndGlyphs" data-b="${w.x.toFixed(1)},${w.y.toFixed(1)},${w.w.toFixed(1)},${w.h.toFixed(1)}" data-l="${w.line}"${w.p ? ` data-p="${esc(w.p)}"` : ''}>`
       + esc(w.say) + '</text>' + w.sep
   }
   svg += '</svg>'
@@ -428,6 +428,7 @@ export function makeScanBook({ count, title, lang, view, getPage, peek, image })
     createDocument: async () => new DOMParser().parseFromString(await html(i), 'text/html'),
   }))
   return {
+    scanned: true,
     metadata: { title, language: lang },
     rendition: { layout: 'reflowable' },
     dir: 'ltr',

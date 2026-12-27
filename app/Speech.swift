@@ -136,7 +136,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
             let model = (b["model"] as? String) ?? "pocket"
             let book = (b["book"] as? String) ?? "book"
             DispatchQueue.global(qos: .userInitiated).async {
-                reply(self.sentence(text: text, engine: engine, voice: voice, model: model, book: book))
+                reply(self.sentence(text: text, engine: engine, voice: voice, model: model, book: book, ready: (b["ready"] as? Bool) ?? false))
             }
         default: replyHandler(nil, "unknown \(type)")
         }
@@ -174,8 +174,8 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         return ["mp3", "json"].allSatisfy { FileManager.default.fileExists(atPath: base.appendingPathExtension($0).path) }
     }
 
-    /// ahead = asked by Prepare, not by the reading
-    func sentence(text: String, engine: String, voice: String, model: String, book: String, ahead: Bool = false) -> [String: Any] {
+    /// ahead = asked by Prepare, not by the reading; ready = only when it is made already (v51)
+    func sentence(text: String, engine: String, voice: String, model: String, book: String, ahead: Bool = false, ready: Bool = false) -> [String: Any] {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return ["ok": false, "error": "empty sentence"] }
         let liveVoice = voice.isEmpty ? Speech.voiceID : voice, liveModel = model.hasPrefix("simba") ? model : Speech.models[0]
@@ -187,6 +187,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
            let marks = try? JSONSerialization.jsonObject(with: m) {
             return ["ok": true, "file": mp3.path, "marks": marks, "cached": true]
         }
+        if ready { return ["ok": false, "error": "not made yet"] }
         let counts = engine == "local" && !ahead
         if counts { cloneLock.lock(); cloneAsked += 1; cloneLock.unlock() }
         defer { if counts { cloneLock.lock(); cloneAsked -= 1; cloneLast = Date(); cloneLock.unlock() } }

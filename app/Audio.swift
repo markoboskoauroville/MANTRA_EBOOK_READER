@@ -183,12 +183,12 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
             }
         }
     }
-    func play(path p: String, rate: Float) -> String? {
+    func play(path p: String, rate: Float, from t: Double = 0) -> String? {
         guard let f = load(URL(fileURLWithPath: p)) else { return "the clip could not be opened" }
         stopEngine()
         file = f; path = p
         pitch.rate = max(0.5, min(4, rate))          // v45: up to 4x
-        schedule(f, from: 0)
+        schedule(f, from: t)
         do { try startEngine() } catch { return "the output device would not start: \(error.localizedDescription)" }
         player.play(); playing = true
         startClock()
@@ -220,7 +220,7 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
         case "play":
             // only clips of the reader's own speech cache
             guard let p = b["file"] as? String, p.hasPrefix(Speech.cacheRootPath) else { return replyHandler(["ok": false, "error": "no such clip"], nil) }
-            if let e = play(path: p, rate: (b["rate"] as? NSNumber)?.floatValue ?? 1) { return replyHandler(["ok": false, "error": e], nil) }
+            if let e = play(path: p, rate: (b["rate"] as? NSNumber)?.floatValue ?? 1, from: (b["from"] as? NSNumber)?.doubleValue ?? 0) { return replyHandler(["ok": false, "error": e], nil) }
             replyHandler(["ok": true], nil)
         case "pause": pause(); replyHandler(["ok": true], nil)
         case "resume": resume(); replyHandler(["ok": true], nil)

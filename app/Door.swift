@@ -14,6 +14,8 @@
 //   GET /voices/ratings  stars and choices as kept in the file
 //   v50 POST /prepare {on: true|false}  every sentence of the chapter shown made with the cloned voice (/state prepare: running,
 //   done, total, left_s, waiting); GET /contents  the contents list with its prepared chapters
+//   v51 GET /selection {text}; GET /words  the words shown and their boxes in the window; POST /select {from, to, from_n?, to_n?} from
+//   word to word | {page: true} the page shown | {none: true}; POST /copy  as Command C; POST /view {view: page|text}  a scanned book
 //   POST /speed {speed: 0.8 to 4, on the scale of web/speeds.js} or {step: 1 | -1}   (v45)
 //   POST /device {name}         output device by name or uid; "" or "default" = the Mac's default
 //   POST /strip {db?, mute?}    the output strip's volume (dB, -60 = off) and mute
@@ -94,7 +96,7 @@ final class Door {
                 // audible now), false for a moment between two sentences. Before, it overwrote "playing" and every
                 // gap between clips looked like the reading had stopped (the "stop" seen on p. 320)
                 for (k, v) in au.state where k != "t" { out[k == "playing" ? "sounding" : k] = v }
-                out["version"] = VERSION; out["ok"] = extra["ok"] ?? true
+                out["clip_t"] = au.currentTime; out["version"] = VERSION; out["ok"] = extra["ok"] ?? true
                 for (k, v) in extra { out[k] = v }
                 done(out)
             }
@@ -106,6 +108,25 @@ final class Door {
             page("window.mantraDoor.text()") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "no page is open"]) }
         case ("GET", "/contents"):  // v50 (ER2c)
             page("window.mantraDoor.contents()") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "no book is open"]) }
+        case ("GET", "/words"), ("GET", "/selection"):      // v51 (ER3)
+            page("window.mantraDoor.\(path == "/words" ? "words" : "selected")()") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "no page is open"]) }
+        case ("POST", "/select"):
+            var f: [String: Any] = [:]
+            for k in ["from", "to"] { if let v = a[k] as? String { f[k] = v } }
+            for k in ["from_n", "to_n"] { if let n = Door.int(a[k]), n > 0 { f[k] = n } }
+            for k in ["page", "none"] { if let v = a[k] as? Bool { f[k] = v } }
+            guard f["from"] != nil || f["page"] as? Bool == true || f["none"] as? Bool == true, let d = try? JSONSerialization.data(withJSONObject: f), let t = String(data: d, encoding: .utf8)
+            else { return done(["ok": false, "message": "from and to (words shown), page: true or none: true"]) }
+            page("window.mantraDoor.select(\(t))") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "no page is open"]) }
+        case ("POST", "/copy"):
+            guard let w = reader?.webView else { return done(["ok": false]) }
+            w.copyText { t in done(t.map { ["ok": true, "text": $0] } ?? ["ok": false, "message": "nothing is selected"]) }
+        case ("POST", "/view"):
+            let v = ((a["view"] as? String) ?? "").lowercased()
+            guard ["page", "text"].contains(v) else { return done(["ok": false, "message": "view: page or text (a scanned book)"]) }
+            pageCall("window.mantraDoor.view(\(Door.js(v)))")
+        case ("POST", "/test/mouse") where Speech.testCopy: TestHand.mouse(reader!.webView, a, done)
+        case ("POST", "/test/key") where Speech.testCopy: TestHand.key(reader!.webView, (a["key"] as? String) ?? "", put: a["put"] as? String, done)
         case ("POST", "/prepare"): pageCall("window.mantraDoor.prepare(\((a["on"] as? Bool) ?? true))")
         case ("GET", "/devices"): done(["ok": true, "devices": au.devices(), "device": au.deviceName])
         case ("POST", "/open"):
@@ -175,7 +196,7 @@ final class Door {
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /state /text /contents /devices /voices /voices/ratings; POST /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /prepare {on} /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
+            done(["ok": false, "message": "GET /state /text /words /selection /contents /devices /voices /voices/ratings; POST /select {from, to | page | none} /copy /view {page|text} /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /prepare {on} /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 

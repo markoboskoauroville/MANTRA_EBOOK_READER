@@ -4,7 +4,7 @@
 // Built on this Mac by build.sh (his word 25.12.2026).
 import AppKit
 
-let VERSION = 50
+let VERSION = 51
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -109,7 +109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item(file, "Open…", #selector(openDocument(_:)), "o")
         item(file, "Close Window", #selector(NSWindow.performClose(_:)), "w")
         let edit = NSMenu(title: "Edit")
+        item(edit, "Cut", #selector(NSText.cut(_:)), "x")          // v51: Cut and Paste for the text fields (the voice search)
         item(edit, "Copy", #selector(NSText.copy(_:)), "c")
+        item(edit, "Paste", #selector(NSText.paste(_:)), "v")
         item(edit, "Select All", #selector(NSText.selectAll(_:)), "a")
         let view = NSMenu(title: "View")
         item(view, "Contents", #selector(contents(_:)), "t")
