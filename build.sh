@@ -1,7 +1,6 @@
 #!/bin/sh
-# build.sh: Ebook Reader (Mantra).app, swiftc straight, no Xcode. Run ONLY by the GitHub workflow (SIGN=- NO_INSTALL=1):
-# nothing is compiled on the Mac. On the Mac the release app.zip is downloaded, unzipped into /Applications and signed
-# "Mantra Apps". web/ (the page and foliate-js) is copied into Resources/web.
+# build.sh: Ebook Reader (Mantra).app, swiftc straight, no Xcode. Built on this Mac and signed "Mantra Apps"
+# (his word 25.12.2026); GitHub only keeps the release (app.zip, marked Latest). web/ (the page and foliate-js) is copied into Resources/web.
 set -e
 cd "$(dirname "$0")"
 V=$(sed -n 's/^let VERSION = \([0-9]*\)/\1/p' app/App.swift)

@@ -17,7 +17,9 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     static let speechifyURL = URL(string: "https://api.sws.speechify.com/v1/audio/speech")!
     static let voiceID = "beatrice_32"
     static let models = ["simba-3.2"]          // approved by his ears (13.11.2026); a newer one only after his A/B
-    static let engineURL = "http://127.0.0.1:8837"
+    /// the one mouth of this Mac; MANTRA_VOICE_URL = a stand-in mouth, only for tools/edge/test_edge_refused.py
+    static let testURL = ProcessInfo.processInfo.environment["MANTRA_VOICE_URL"]
+    static let engineURL = testURL ?? "http://127.0.0.1:8837"
 
     private let d = UserDefaults.standard
     private var keys: [String] = []
@@ -217,7 +219,17 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     private func edge(_ text: String, voice: String) -> ((Data, [[String: Double]])?, String?) {
         var body: [String: Any] = ["text": text, "engine": "edge"]
         if !voice.isEmpty { body["voice"] = voice }
-        let r = say(body)
+        // v46 (ER1, measured 27.12.2026): Microsoft's Gabrijela took 5-17 s to its first sound and closed some requests at
+        // about 12.5 s with no audio, for every caller on this Mac; the same sentence asked again was read. So a refusal is
+        // asked again here, up to 4 times within 40 s, for the sentences made ahead too: a refusal there costs no silence.
+        let t0 = Date()
+        var r = say(body)
+        for pause in [0.3, 1.0, 2.0] {
+            guard r.0 == nil, let e = r.1, e.hasPrefix("Edge voice"), Date().timeIntervalSince(t0) < 40 else { break }
+            NSLog("[Speech] Edge refused after %.1f s, asked again: %@", Date().timeIntervalSince(t0), String(e.prefix(120)))
+            Thread.sleep(forTimeInterval: pause)
+            r = say(body)
+        }
         if r.0 == nil, let e = r.1, !e.contains("not running") { return (nil, "EDGE: " + e) }
         return r
     }

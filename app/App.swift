@@ -1,10 +1,10 @@
 // Ebook Reader (Mantra): reads EPUB, MOBI, AZW3, FB2 and CBZ, and reads them aloud (v3: Speechify Beatrice or the local Voice Engine);
 // v4: scanned books too (a PDF without text, a folder or zip of page pictures), recognised by the Mac's own OCR (app/Scan.swift). The reading is done by foliate-js (MIT) in a web view;
 // this Swift shell is the window, the menu, the Open panel, Finder's "open with", and the reading place.
-// Built only by the GitHub workflow (build.sh), never on the Mac.
+// Built on this Mac by build.sh (his word 25.12.2026).
 import AppKit
 
-let VERSION = 45
+let VERSION = 46
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main
@@ -35,8 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = reader.webView
         window.setFrameAutosaveName("EbookReaderMain")
         if !window.setFrameUsingName("EbookReaderMain") { window.center() }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if Speech.testURL == nil {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else { window.orderFrontRegardless() }     // v46: a test copy never takes the keyboard from him
         reader.onTitle = { [weak self] t in self?.window.title = t }
         reader.onDragBar = { [weak self] b in self?.window.takeBar(b) }   // v5: the top bar moves the window
         // v26: full screen from the page (button, double click, door); the page is told when it changes by any path
@@ -64,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if pending.isEmpty, let last = Reader.lastBook() { pending.append(last) }   // v35: found again if renamed
         pending.forEach { reader.open($0) }
         pending = []
-        Updater.checkAtStart()
+        if Speech.testURL == nil { Updater.checkAtStart() }
     }
 
     // Finder: "Open With", double click, drop on the Dock icon
