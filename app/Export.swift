@@ -8,6 +8,7 @@ import AppKit
 import CoreText
 import NaturalLanguage
 import PDFKit
+// v54: a picture of flat ink in one colour goes to VectorCraft and comes back as paths (Craft.swift); kept only when smaller and true to the scan.
 
 final class Export {
     static let shared = Export()
@@ -78,7 +79,7 @@ final class Export {
         let main = votes.max { $0.value < $1.value }?.key
         // 2. the pages
         guard let pdf = CGContext(half as CFURL, mediaBox: nil, [kCGPDFContextCreator: APP_NAME] as CFDictionary) else { return end(["ok": false, "message": "the file cannot be written"]) }
-        var whole: [Int] = [], strange: [String: Int] = [:], silent = 0
+        var whole: [Int] = [], strange: [String: Int] = [:], silent = 0, vectors = 0, flat = 0
         for i in 0..<n {
             if isStopped { pdf.closePDF(); return end(["ok": false, "message": "stopped"]) }
             set(["done": i, "step": "writing"]); if i % 3 == 0 { tell() }
@@ -93,18 +94,20 @@ final class Export {
                 pdf.beginPage(mediaBox: &box)
                 if bad && hasText { page.whole(pdf); whole.append(i + 1); strange[Export.name(l!), default: 0] += 1 }
                 else if page.draw(pdf, lines ?? []) == 0 && page.pictures > 0 { whole.append(i + 1); silent += 1 }
-                pdf.endPage()
+                pdf.endPage(); vectors += page.vectors; flat += page.flat
             }
         }
         pdf.closePDF()
         if isStopped { return end(["ok": false, "message": "stopped"]) }
+        Craft.pack(half, pages: n)
         do {
             if FileManager.default.fileExists(atPath: out.path) { _ = try FileManager.default.replaceItemAt(out, withItemAt: half) }
             else { try FileManager.default.moveItem(at: half, to: out) }
         } catch { return end(["ok": false, "message": "the file could not be saved: \(error.localizedDescription)"]) }
         var note = strange.sorted { $0.value > $1.value }.map { "The Mac's OCR does not know \($0.key): \($0.value) page\($0.value == 1 ? " stays a picture" : "s stay pictures"), letters as printed, not searchable." }
         if silent > 0 { note.append("No text recognised on \(silent) page\(silent == 1 ? "" : "s"): kept as picture\(silent == 1 ? "" : "s").") }
-        end(["ok": true, "done": n, "step": "ready", "before": b.bytes, "after": Export.size(out), "language": main ?? "", "picture_pages": whole, "note": note.joined(separator: " ")])
+        if flat > 0 && Craft.vector == nil { note.append("VectorCraft is not on this Mac: line drawings stay bitmaps.") }
+        end(["ok": true, "vectors": vectors, "done": n, "step": "ready", "before": b.bytes, "after": Export.size(out), "language": main ?? "", "picture_pages": whole, "note": note.joined(separator: " ")])
     }
     static func size(_ u: URL) -> Int { ((try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? Int) ?? 0 }
 
@@ -145,7 +148,7 @@ final class Export {
 // MARK: one page
 private final class Page {
     let size: CGSize                       // in points
-    private(set) var pictures = 0
+    private(set) var pictures = 0, vectors = 0, flat = 0     // flat = pictures VectorCraft could be asked about
     private let W: Int, H: Int, px: [UInt8], k: Double     // the page's pixels (RGBA); k = pixels per OCR unit
     private let ptPerPx: Double
 
@@ -245,7 +248,9 @@ private final class Page {
             for w in l["words"] as? [[NSNumber]] ?? [] { let v = w.map { $0.doubleValue * k }; kept.append(Box(x0: Int(v[0]), y0: Int(v[1]), x1: Int(v[0] + v[2]), y1: Int(v[1] + v[3])).grown(0, 0, W, H)) }
         }
         let hs = lines.map(\.box.h).sorted(), mh = hs.isEmpty ? max(12, H / 70) : hs[hs.count / 2]
-        for b in light ? regions(lines, mh) : [Box(x0: 0, y0: 0, x1: W, y1: H)] { picture(pdf, b, lines.filter { $0.areas.contains { $0.meets(b) } }) }
+        var found: [(Box, [Line])] = []
+        for b in light ? regions(lines, mh) : [Box(x0: 0, y0: 0, x1: W, y1: H)] { found.append((b, lines.filter { $0.areas.contains { $0.meets(b) } })) }
+        pictures(pdf, found)
         // the text: a line's size is the one that fills its printed width (the OCR's heights wobble), near the body's size = the body's
         let sizes = lines.map { min(Double($0.box.h) * ptPerPx * 1.35, Double($0.box.w) * ptPerPx * 100 / max(1, CTLineGetTypographicBounds(Page.line($0.t, 100, false, nil), nil, nil, nil))) }, body = sizes.sorted().dropFirst(sizes.count / 2).first ?? 10
         let dense = lines.map(\.dense).sorted().dropFirst(lines.count / 2).first ?? 0
@@ -313,10 +318,92 @@ private final class Page {
         return found
     }
 
-    private func picture(_ pdf: CGContext, _ b: Box, _ over: [Line]) {
+    /// a page's pictures: made and traced side by side, drawn in their order
+    private func pictures(_ pdf: CGContext, _ all: [(Box, [Line])]) {
+        let all = all.filter { $0.0.w > 0 && $0.0.h > 0 }, gate = NSLock()
+        var made = [Pic?](repeating: nil, count: all.count)
+        DispatchQueue.concurrentPerform(iterations: all.count) { i in
+            let p = autoreleasepool { traced(picture(all[i].0, all[i].1), rect(all[i].0)) }
+            gate.lock(); made[i] = p; gate.unlock()
+        }
+        for (i, p) in made.enumerated() { guard let p else { continue }
+            let to = rect(all[i].0)
+            pictures += 1; if p.ink != nil { flat += 1 }
+            if let path = p.path, let c = p.ink {
+                vectors += 1
+                pdf.saveGState()
+                pdf.setFillColor(CGColor(red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, alpha: 1))
+                pdf.addPath(path); pdf.fillPath()
+                pdf.restoreGState()
+            } else if let cg = p.image { pdf.draw(cg, in: to) }
+        }
+    }
+    private struct Pic { var w: Int, h: Int, out: [UInt8], image: CGImage?, bytes: Int, ink: RGB? = nil, path: CGPath? = nil }          // path: on the page, in points
+
+    /// flat ink = VectorCraft's paths, if they are smaller than the bitmap and lie on the scan's ink
+    private func traced(_ pic: Pic, _ to: CGRect) -> Pic {
+        var p = pic
+        let w = p.w, h = p.h, n = w * h
+        guard light, n >= 60 else { return p }
+        var l = [UInt8](repeating: 255, count: n), dark: [Int] = []
+        for i in 0..<n { l[i] = UInt8(lum((Int(p.out[i * 4]), Int(p.out[i * 4 + 1]), Int(p.out[i * 4 + 2])))); if l[i] < 215 { dark.append(i) } }
+        guard dark.count >= 12, dark.count * 10 < n * 9 else { return p }
+        // the ink's colour: the middle of its darker half
+        let half = dark.map { l[$0] }.sorted()[dark.count / 2]
+        func rgb(_ i: Int) -> RGB { (Int(p.out[i * 4]), Int(p.out[i * 4 + 1]), Int(p.out[i * 4 + 2])) }
+        var c = middle(dark.filter { l[$0] <= half }.map(rgb))
+        // inside = ink with ink all around: there the tone must be the ink's own (pencil and photos are not); a second colour is not flat
+        var inside = 0, off = 0, other = 0, second = 0
+        for i in dark { let x = i % w, y = i / w
+            let a = (255 - Int(l[i])) * 256 / max(1, 255 - lum(c))                                // an edge is ink and paper mixed
+            if Int(l[i]) < 170, tint(rgb(i), (255 - (255 - c.r) * a / 256, 255 - (255 - c.g) * a / 256, 255 - (255 - c.b) * a / 256)) > 70 { other += 1 }                          // a JPEG's colour is soft at edges
+            guard x > 1, y > 1, x < w - 2, y < h - 2, l[i - 1] < 215, l[i + 1] < 215, l[i - w] < 215, l[i + w] < 215, l[i - 2] < 215, l[i + 2] < 215, l[i - 2 * w] < 215, l[i + 2 * w] < 215 else { continue }
+            inside += 1; if abs(Int(l[i]) - lum(c)) > 45 { off += 1 }; if tint(rgb(i), c) > 70 { second += 1 } }
+        let log = ProcessInfo.processInfo.environment["MANTRA_TRACE_LOG"]
+        func say(_ s: String) { if let log, let f = fopen(log, "a") { fputs("\(w)x\(h) ink \(dark.count) inside \(inside) off \(off) other \(other) bitmap \(p.bytes) \(s)\n", f); fclose(f) } }
+        guard other * 6 < dark.count, second * 25 <= inside, off * 5 <= inside || off * 60 <= dark.count else { say("not flat"); return p }
+        if max(c.r, c.g, c.b) - min(c.r, c.g, c.b) < 40 { c = lum(c) < 130 ? (0, 0, 0) : (lum(c), lum(c), lum(c)) }
+        p.ink = c
+        guard Craft.vector != nil else { return p }
+        let k = max(1, min(4, Int((600 * ptPerPx / 72).rounded(.up)), Int((24e6 / Double(n)).squareRoot()))), W = w * k, H = h * k
+        guard let d = CGDataProvider(data: Data(l) as CFData), let small = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0), provider: d, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
+              let up = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return p }
+        up.interpolationQuality = .high; up.draw(small, in: CGRect(x: 0, y: 0, width: W, height: H))
+        guard let big = up.makeImage() else { return p }
+        // halfway between ink and paper keeps the lines' weight; thin faint lines break there: then the tone where ink begins
+        for t in [min(200, (lum(c) + 255) / 2), 215] {
+            guard let path = Craft.trace(big, threshold: t, noise: 2 * k * k) else { say("no trace"); continue }
+            let placed = Craft.place(path, to, W, H), size = Craft.bytes(placed) + 60, (kept, strange, weight) = match(path, k, l, w, h, lum(c))
+            say("k \(k) at \(t) trace \(size) kept \(kept) strange \(strange) weight \(weight)")
+            if kept < 0.985 || strange > 0.01 || weight < 0.8 || weight > 1.25 { continue }                // broken, or fatter than the print: worse
+            if size < p.bytes { p.path = placed }
+            return p
+        }
+        return p
+    }
+    /// how much of the scan's ink has a path within a pixel, how much of the path has no ink within a pixel,
+    /// the path's blackness against the scan's (1 = lines as heavy as printed)
+    private func match(_ path: CGPath, _ k: Int, _ l: [UInt8], _ w: Int, _ h: Int, _ tone: Int) -> (Double, Double, Double) {
+        var v = [UInt8](repeating: 255, count: w * h)
+        v.withUnsafeMutableBytes { m in
+            guard let c = CGContext(data: m.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1 / CGFloat(k), y: -1 / CGFloat(k)); c.setFillColor(gray: 0, alpha: 1); c.addPath(path); c.fillPath()
+        }
+        func near(_ a: [UInt8], _ i: Int, _ t: UInt8) -> Bool { let x = i % w, y = i / w
+            for yy in max(0, y - 1)...min(h - 1, y + 1) { for xx in max(0, x - 1)...min(w - 1, x + 1) where a[yy * w + xx] < t { return true } }
+            return false }
+        var ink = 0, kept = 0, drawn = 0, strange = 0, was = 0, now = 0
+        for i in 0..<w * h {
+            if l[i] < 245 { was += 255 - Int(l[i]) }
+            now += (255 - Int(v[i])) * (255 - tone) / 255
+            if l[i] < 205 { ink += 1; if near(v, i, 200) { kept += 1 } }
+            if v[i] < 128 { drawn += 1; if !near(l, i, 225) { strange += 1 } }
+        }
+        return (Double(kept) / Double(max(1, ink)), Double(strange) / Double(max(1, drawn)), Double(now) / Double(max(1, was)))
+    }
+
+    private func picture(_ b: Box, _ over: [Line]) -> Pic {
         let w = b.w, h = b.h
-        guard w > 0, h > 0 else { return }
-        pictures += 1
         // the paper is white, everything else as much lighter; the text lines lifted out
         let g: RGB = light ? (paper.r * 94 / 100, paper.g * 94 / 100, paper.b * 94 / 100) : (255, 255, 255)   // the paper's grain goes too
         func one(_ v: Int, _ of: Int) -> UInt8 { UInt8(min(255, v * 255 / max(1, of))) }
@@ -348,16 +435,16 @@ private final class Page {
                 four[o] = x % 2 == 0 ? (four[o] & 0x0f) | (v << 4) : (four[o] & 0xf0) | v
             } }
             if let d = CGDataProvider(data: Data(four) as CFData), let cg = CGImage(width: w, height: h, bitsPerComponent: 4, bitsPerPixel: 4, bytesPerRow: row, space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGBitmapInfo(rawValue: 0), provider: d, decode: nil, shouldInterpolate: true, intent: .defaultIntent) { pdf.draw(cg, in: rect(b)) }
-            return
+                bitmapInfo: CGBitmapInfo(rawValue: 0), provider: d, decode: nil, shouldInterpolate: true, intent: .defaultIntent) { return Pic(w: w, h: h, out: out, image: cg, bytes: Craft.packed(Data(four)) + 200) }
         }
-        jpeg(pdf, out, w, h, rect(b), 0.5)
+        let j = jpeg(out, w, h, rect(b), 0.5)
+        return Pic(w: w, h: h, out: out, image: j?.0, bytes: j?.1 ?? 0)
     }
 
     /// the page as it is, only smaller
-    func whole(_ pdf: CGContext) { jpeg(pdf, px, W, H, CGRect(origin: .zero, size: size), 0.35, most: 2000) }
+    func whole(_ pdf: CGContext) { if let j = jpeg(px, W, H, CGRect(origin: .zero, size: size), 0.35, most: 2000) { pdf.draw(j.0, in: CGRect(origin: .zero, size: size)) } }
 
-    private func jpeg(_ pdf: CGContext, _ rgba: [UInt8], _ w: Int, _ h: Int, _ to: CGRect, _ quality: Double, most: Double = 1e9) {
+    private func jpeg(_ rgba: [UInt8], _ w: Int, _ h: Int, _ to: CGRect, _ quality: Double, most: Double = 1e9) -> (CGImage, Int)? {
         let s = min(1, 200.0 / 72 * Double(to.width) / Double(w), most / Double(max(w, h))), tw = max(1, Int(Double(w) * s)), th = max(1, Int(Double(h) * s))
         let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
         var grey = true
@@ -367,10 +454,10 @@ private final class Page {
         }
         guard let d = CGDataProvider(data: Data(rgba) as CFData),
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: rgb, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: d, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
-              let c = CGContext(data: nil, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: 0, space: grey ? CGColorSpaceCreateDeviceGray() : rgb, bitmapInfo: grey ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+              let c = CGContext(data: nil, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: 0, space: grey ? CGColorSpaceCreateDeviceGray() : rgb, bitmapInfo: grey ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         c.interpolationQuality = .high; c.draw(cg, in: CGRect(x: 0, y: 0, width: tw, height: th))
         guard let small = c.makeImage(), let data = NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: quality]),
-              let p = CGDataProvider(data: data as CFData), let j = CGImage(jpegDataProviderSource: p, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return }
-        pdf.draw(j, in: to)                                                                       // goes into the PDF as the JPEG it is
+              let p = CGDataProvider(data: data as CFData), let j = CGImage(jpegDataProviderSource: p, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return (j, data.count + 200)                                                              // goes into the PDF as the JPEG it is
     }
 }
