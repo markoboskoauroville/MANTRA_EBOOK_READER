@@ -1,11 +1,11 @@
 // Voices.swift (v48, ER4, Marko 27.12.2026: "you just put one button, voice, and then search window is opening up"): the voices
 // of one engine as rows for the search window (web/voicewindow.js). Nothing is typed into the reader: every list is read
 // when the window opens.
-//   local = GET :8837/voices       the clones on disk now; one dropped into his watch folder is there at the next opening
+//   local = GET :8837/v1/voices    (v55) the clones on disk now; one dropped into his watch folder is there at the next opening
 //   edge  = GET :8837/edge/voices
 //   live  = Speechify GET /v1/voices with his own keys (a list costs nothing), kept for a day in the app's caches
-// A row: engine, id, name, lang, gender ("" = not told, never guessed); live also model and preview, local also text (the
-// words of its recording, in its own language: its sample sentence) and label. v49: pick = the maker's own choice, 1 the best
+// A row: engine, id, name, lang, gender ("" = not told, never guessed); live also model and preview, local also
+// label (v55: no text of its recording any more, its ▶ says the sentence of web/samples.js in its language). v49: pick = the maker's own choice, 1 the best
 // (Speechify's staff_pick_rank, within a language; the place in Edge's "picks"), only where the maker gives one.
 import Foundation
 
@@ -17,11 +17,12 @@ extension Speech {
     func voiceRows(_ engine: String) -> [String: Any] {
         switch engine {
         case "local":
-            guard let v = list(Speech.engineURL + "/voices", timeout: 6) else { return ["ok": false, "error": "Local clone: the Voice Engine is not running."] }
+            guard let v = clones(timeout: 6) else { return ["ok": false, "error": "Local clone: the Voice Engine is not running."] }
             return ["ok": true, "rows": v.compactMap { o -> [String: String]? in
-                guard let n = o["name"] as? String else { return nil }
-                return ["engine": "local", "id": n, "name": Speech.title(n), "lang": str(o["language"]), "gender": str(o["gender"]),
-                        "label": str(o["label"]), "text": str(o["text"])]
+                guard let n = o["id"] as? String else { return nil }
+                let g = str(o["gender"])
+                return ["engine": "local", "id": n, "name": Speech.title(n), "lang": str(o["language"]), "gender": g == "notSpecified" ? "" : g,
+                        "label": str(o["display_name"])]
             }]
         case "edge":
             var picks: [String] = []

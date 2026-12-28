@@ -1,4 +1,4 @@
-// samples.js (v48, ER4): one sentence for the ▶ of a voice that brings no sample of its own (Edge, a few of Speechify), in the
+// samples.js (v48, ER4): one sentence for the ▶ of a voice that brings no sample of its own (Edge, the clones since v55, a few of Speechify), in the
 // voice's language. A language not in the list says today's date, which the Mac itself writes in that language.
 const SAY = {
   en: 'Hello. This is the voice that will read your book to you.',
@@ -17,11 +17,4 @@ export function sampleText(lang) {
   const b = (lang || 'en').split('-')[0].toLowerCase()
   if (SAY[b]) return SAY[b]
   try { return new Intl.DateTimeFormat(lang, { dateStyle: 'full' }).format(new Date()) } catch { return SAY.en }
-}
-// the first sentence of a clone's own recording: its language is certain, whether the voice names one or not
-export function firstSentence(text) {
-  const t = (text || '').replace(/\s+/g, ' ').trim()
-  const end = t.slice(20).search(/[.!?](\s|$)/)
-  const s = end >= 0 ? t.slice(0, end + 21) : t
-  return s.length <= 140 ? s : s.slice(0, s.lastIndexOf(' ', 140))
 }

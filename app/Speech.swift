@@ -2,7 +2,8 @@
 // Two engines, one sentence at a time, each sentence's audio + word marks cached per book (never bought twice):
 //   live  = Speechify, voice Beatrice (beatrice_32, simba-3.2, the model his ears approved) or, v48, any other of its voices
 //           (app/Voices.swift), word marks free with the audio.
-//   local = the Voice Engine on this Mac (the one API, http://127.0.0.1:8837 POST /say), a cloned voice; marks from the engine.
+//   local = a cloned voice of the Voice Engine on this Mac, asked in Speechify's shape (v55: http://127.0.0.1:8837 GET /v1/voices,
+//           POST /v1/audio/speech with exact:true = measured word times); no key on this Mac.
 //   edge  = (v10, R8) Microsoft Edge's neural voices, free, no key: also through the Voice Engine (/say engine "edge"), which
 //           holds edge-tts and upgrades it when Microsoft changes its token; marks are Edge's word boundaries on the words.
 // KEYS: read at runtime from the key FILE he picks in Settings (the standard Open panel; the path is remembered in
@@ -33,6 +34,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     private lazy var preparing = Prepare(self)  // v50 (ER2c): a whole chapter made before it is read (Prepare.swift)
     private let cloneLock = NSLock()
     private var cloneAsked = 0, cloneLast = Date.distantPast
+    private var cloneLangs: [String: String] = [:]      // v55: the clones as last listed, id -> language
     /// v50: the reading waits for the clone now, or did a moment ago (it asks sentence after sentence)
     var cloneBusy: Bool { cloneLock.lock(); defer { cloneLock.unlock() }; return cloneAsked > 0 || Date().timeIntervalSince(cloneLast) < 1.5 }
 
@@ -145,16 +147,12 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     func status() -> [String: Any] {
         var s: [String: Any] = ["keys": keyStatus(), "cache": cacheRoot.path, "cacheBytes": folderSize(cacheRoot)]
         // the local engine: up, and its cloned voices
-        if let data = get(Speech.engineURL + "/voices", timeout: 2),
-           let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let all = j["voices"] as? [[String: Any]] ?? []
-            let voices = all.compactMap { $0["name"] as? String }
+        if let all = clones(timeout: 2) {
             var langs: [String: String] = [:]       // v48: a clone's model follows the voice's own language
-            for v in all { if let n = v["name"] as? String, let l = v["language"] as? String { langs[n] = l } }
-            let cur = (j["current"] as? [String: Any])?["voice"] as? String ?? ""
-            s["engine"] = ["up": true, "voices": voices, "langs": langs, "current": cur]
+            for v in all { if let n = v["id"] as? String, let l = v["language"] as? String { langs[n] = l } }
+            s["engine"] = ["up": true, "voices": all.compactMap { $0["id"] as? String }, "langs": langs]
         } else {
-            s["engine"] = ["up": false, "voices": [String](), "current": ""]
+            s["engine"] = ["up": false, "voices": [String]()]
         }
         // v10 (R8): Edge, through the same Voice Engine (its voices: Voices.swift)
         if let data = get(Speech.engineURL + "/edge/voices", timeout: 6),
@@ -235,7 +233,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         }
         if let e = r.error { return (nil, e) }
         guard r.code == 200, let data = r.data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let b64 = j["audio_data"] as? String, let audio = Data(base64Encoded: b64), !audio.isEmpty
+              let audio = Speech.audio(j)
         else { return (nil, r.code == 0 ? "Speechify cannot be reached." : "Speechify answered \(r.code).") }
         return ((audio, Speech.flatMarks(j["speech_marks"], count: text.utf16.count)), nil)
     }
@@ -262,11 +260,46 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         return out.sorted { ($0["t"]!, $0["s"]!) < ($1["t"]!, $1["s"]!) }
     }
 
-    /// The Voice Engine (:8837 /say): the clip and its word tokens {s, e, t, d}; d is the word's length there.
+    /// v55 (ER-V1): the clones of the Voice Engine, GET /v1/voices: [{id, language, display_name, prepared, ...}]; nil = not running.
+    /// The list there also names Beatrice, who is Speechify and costs money: she is LIVE here, never LOCAL.
+    func clones(timeout: Double) -> [[String: Any]]? {
+        guard let data = get(Speech.engineURL + "/v1/voices", timeout: timeout),
+              let all = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
+        let own = all.filter { ($0["engine"] as? String) == "clone" }
+        cloneLock.lock(); defer { cloneLock.unlock() }
+        cloneLangs = [:]
+        for v in own { if let n = v["id"] as? String { cloneLangs[n] = (v["language"] as? String) ?? "" } }
+        return own
+    }
+    private func cloneLang(_ voice: String) -> String? { cloneLock.lock(); defer { cloneLock.unlock() }; return cloneLangs[voice] }
+
+    /// v55 (ER-V1, Marko 27.12.2026: "this is how my ebook reader will also ask for voice, which are trained"): the Voice Engine's
+    /// POST /v1/audio/speech. A voice_id it does not know is answered there with its CURRENT voice, which can be Beatrice (paid):
+    /// so only a voice of the list is asked for, and an answer by any other voice is refused.
     private func local(_ text: String, voice: String, model: String) -> ((Data, [[String: Double]])?, String?) {
-        var body: [String: Any] = ["text": text, "engine": "clone", "model": model, "exact": true]   // v5 (R6): measured word times
-        if !voice.isEmpty { body["voice"] = voice }
-        return say(body)
+        let down = "The Voice Engine is not running (127.0.0.1:8837)."
+        if cloneLang(voice) == nil, clones(timeout: 10) == nil { return (nil, down) }
+        guard let lang = cloneLang(voice) else { return (nil, voice.isEmpty ? "No cloned voice is chosen." : "The Voice Engine has no cloned voice called \(voice).") }
+        var body: [String: Any] = ["input": text, "voice_id": voice, "model": model, "audio_format": "mp3", "exact": true]   // exact: measured word times (R6)
+        if !lang.isEmpty { body["language"] = lang }
+        var req = URLRequest(url: URL(string: Speech.engineURL + "/v1/audio/speech")!, timeoutInterval: 300)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let (data, code) = send(req)
+        let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        if code == 400 || code == 404, let e = j["error"] as? String { return (nil, e) }
+        guard code == 200, let audio = Speech.audio(j) else { return (nil, code == 0 ? down : "The Voice Engine answered \(code).") }
+        guard (j["engine"] as? String) == "clone", (j["voice"] as? String) == voice else {
+            cloneLock.lock(); cloneLangs[voice] = nil; cloneLock.unlock()       // deleted meanwhile: the list is read again
+            return (nil, "The Voice Engine has no cloned voice called \(voice).")
+        }
+        return ((audio, Speech.flatMarks(j["speech_marks"], count: text.utf16.count)), nil)
+    }
+
+    /// audio_data of an answer in Speechify's shape
+    private static func audio(_ j: [String: Any]) -> Data? {
+        (j["audio_data"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// v10 (R8): an Edge voice through the Voice Engine. A refusal comes back as the engine's own reason (400 + error),
@@ -289,6 +322,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         return r
     }
 
+    /// EDGE only since v55: POST /say, then the clip by its url
     private func say(_ body: [String: Any]) -> ((Data, [[String: Double]])?, String?) {
         var req = URLRequest(url: URL(string: Speech.engineURL + "/say")!, timeoutInterval: 300)
         req.httpMethod = "POST"

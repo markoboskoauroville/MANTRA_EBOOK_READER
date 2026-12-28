@@ -12,7 +12,7 @@
 import { scanLight } from './scan.js'
 import { flatList } from './flatselect.js'
 import { initVoiceWindow, voiceRow, countChoice, mark } from './voicewindow.js'
-import { sampleText, firstSentence } from './samples.js'
+import { sampleText } from './samples.js'
 import { initPrepare, prepLook, prepReset } from './prepare.js'
 import { SPEEDS, onScale, label, next } from './speeds.js'
 
@@ -835,9 +835,7 @@ export async function sample(r) {
   let a
   if (r.engine === 'live' && r.preview) a = await ask({ type: 'preview', url: r.preview })       // Speechify's own, free
   else {
-    const text = r.engine === 'local' && r.text ? firstSentence(r.text) : sampleText(r.lang)
-    // heard only: which model speaks the words of the recording; the voice's language stays what the engine says
-    const hr = r.engine === 'local' && (r.lang === 'hr' || (await ask({ type: 'language', text }))?.lang === 'hr')
+    const text = sampleText(r.lang), hr = r.engine === 'local' && r.lang === 'hr'      // v55: a clone too; /v1/voices always names a language
     a = await ask({ type: 'sentence', text, engine: r.engine, voice: r.id, model: r.engine === 'live' ? r.model : hr ? 'omnivoice' : prefs.model, book: 'samples' })
   }
   if (sampling !== me) return false
