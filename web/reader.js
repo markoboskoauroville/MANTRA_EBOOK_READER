@@ -5,7 +5,8 @@
 import './polyfill.js'
 import './foliate/view.js'
 import { makeScanBook, exportLines } from './scan.js'
-import { initSpeech, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook, chooseVoice, sampleVoice } from './speech.js'
+import { isFixed, indexOf, wrapPDF, dressPage } from './pdfpage.js'
+import { initSpeech, want, readingPage, redrawn, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook, chooseVoice, sampleVoice } from './speech.js'
 import { voiceWindow, filterVoices, voicesState, rateVoice, pressStar } from './voicewindow.js'
 import { prepLook, prepStart, prepStop, prepState, prepContents } from './prepare.js'
 import { initSelect, watchSelect, selected, selectPage, select, words } from './select.js'
@@ -173,6 +174,13 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   $('#empty').style.display = 'none'
   const { book } = view
   setBook(scan ? null : book.metadata?.language)   // v47: a scan's language is only the OCR's setting
+  if (/\.pdf$/i.test(name || '') && !scan) wrapPDF(book, redrawn)            // v56
+  const r = view.renderer
+  if (isFixed(r)) {                           // v56: Play begins on the page asked for, or on the first of the two turned to
+    const { goTo, next, prev } = r
+    r.goTo = async t => { const x = await t; want(x?.index ?? null); return goTo.call(r, x) }
+    r.next = () => { want(null); return next.call(r) }; r.prev = () => { want(null); return prev.call(r) }
+  }
   watchNav(view)                              // v24 (R6): Play knows when a page is still opening
   const picture = scan?.view === 'page'      // the scanned page itself: one page, as large as the window allows
   view.renderer.setAttribute('margin', picture ? '14px' : '48px')
@@ -182,7 +190,8 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   view.renderer.setStyles?.(bookCSS())
   view.addEventListener('relocate', relocate)
   if (native) view.addEventListener('external-link', e => { e.preventDefault(); post({ type: 'link', href: e.detail.href_ }) })
-  view.addEventListener('load', ({ detail: { doc } }) => {
+  view.addEventListener('load', ({ detail: { doc, index } }) => {
+    if (isFixed(view.renderer)) dressPage(doc, index, highlightCSS)      // v56: the renderer has no setStyles()
     doc.addEventListener('keydown', keys); watchSelect(doc)
     doc.addEventListener('mousedown', pageDown); doc.addEventListener('click', pageClick); doc.addEventListener('dblclick', pageDouble)   // v26
     doc.addEventListener('contextmenu', pageBack); doc.addEventListener('wheel', pageWheel, { passive: false })   // v37
@@ -338,7 +347,7 @@ const u = new URLSearchParams(location.search).get('url')
 if (u) open(u, decodeURIComponent(u.split('/').pop()), u)
 initSpeech(() => view, () => voiceKey, savePlace).finally(() => post({ type: 'ready' }))
 startOutStrip(); initSelect(() => view)
-const pageNow = () => view?.renderer?.getContents?.()?.[0]?.index ?? view?.renderer?.index ?? -1
+const pageNow = () => readingPage() ?? view?.renderer?.getContents?.()?.[0]?.index ?? view?.renderer?.index ?? -1
 initPages(() => view, pageNow)
 
 // v9 (R9): the API door (app/Door.swift, 127.0.0.1:8974) works the reader through these, the same calls as the keys
@@ -449,7 +458,7 @@ window.mantraDoor = {
   // v44: the open page as it is read, one entry per paragraph (tests: the reading order without looking at the screen)
   text() {
     const c = view?.renderer?.getContents?.()?.[0]
-    return c ? { ok: true, page: c.index + 1, text: (c.doc.querySelector('svg.scan') ?? c.doc.body).textContent.split('\n').map(s => s.trim()).filter(Boolean) } : null
+    return c ? { ok: true, page: (indexOf(c) ?? pageNow()) + 1, text: (c.doc.querySelector('svg.scan') ?? c.doc.body).textContent.split('\n').map(s => s.trim()).filter(Boolean) } : null
   },
   play() { if (!doorState().playing) readGo(); return true },
   pause() { if (doorState().playing) readToggle(); return true },

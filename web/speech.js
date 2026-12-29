@@ -14,6 +14,7 @@ import { flatList } from './flatselect.js'
 import { initVoiceWindow, voiceRow, countChoice, mark } from './voicewindow.js'
 import { sampleText } from './samples.js'
 import { initPrepare, prepLook, prepReset } from './prepare.js'
+import { isFixed, indexOf, textReady, pdfSeams, lightPDF } from './pdfpage.js'
 import { SPEEDS, onScale, label, next } from './speeds.js'
 
 const $ = s => document.querySelector(s)
@@ -100,13 +101,15 @@ function build(doc) {
     acceptNode: n => !n.nodeValue || !n.parentElement || n.parentElement.closest('script,style,noscript,rt,rp')
       ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   })
+  const seams = doc.querySelector('.textLayer') ? pdfSeams(doc) : null      // v56: a text PDF's lines and paragraphs
   let last = null, n
   while ((n = walker.nextNode())) {
     const b = n.parentElement.closest(BLOCKS) || doc.body
     if (last && b !== last) out.str += '\n'
     last = b
+    if (seams) { const [str, gap] = seams.before(n, out.str); out.str = str + gap }
     out.nodes.push({ node: n, start: out.str.length })
-    out.str += n.nodeValue
+    out.str += seams ? seams.text(n.nodeValue) : n.nodeValue
   }
   const lang = doc.documentElement.lang || 'en'
   const seg = new Intl.Segmenter(lang, { granularity: 'sentence' })
@@ -169,6 +172,7 @@ function light(name, r) {
   if (st.doc?.body?.classList.contains('scan') && scanLight(st.doc, name, r)) return
   const w = st.doc?.defaultView
   if (!w?.CSS?.highlights) return
+  if (isFixed(getView()?.renderer)) lightPDF(st.doc, name, r)        // v56
   if (r) w.CSS.highlights.set(name, new w.Highlight(r)); else w.CSS.highlights.delete(name)
 }
 function unlight() { light('mantra-sent'); light('mantra-word') }
@@ -178,7 +182,7 @@ function unlight() { light('mantra-sent'); light('mantra-word') }
 let flip = false
 function repaint() {
   const b = st.doc?.body
-  if (!b || b.classList.contains('scan')) return
+  if (!b || b.classList.contains('scan') || isFixed(getView()?.renderer)) return
   flip = !flip
   b.style.setProperty('background-color', flip ? '#1e1a17' : '#1e1a16', 'important')
 }
@@ -201,6 +205,7 @@ async function follow(r) {
 }
 
 function onPage(r) {
+  if (isFixed(getView()?.renderer)) return shown().some(c => c.doc === st.doc)    // v56: a fixed page is seen whole (Play after a pause began the page again)
   const loc = getView()?.lastLocation
   if (!loc?.range || loc.range.startContainer.ownerDocument !== st.doc) return false
   try { return loc.range.comparePoint(r.endContainer, r.endOffset) >= 0 && loc.range.comparePoint(r.startContainer, r.startOffset) <= 0 } catch { return false }
@@ -217,18 +222,34 @@ const events = []
 const ev = (what, more = '') => { events.push(`${new Date().toISOString().slice(11, 23)} ${what} p${st.section + 1} s${st.idx}${more ? ' ' + more : ''}`); if (events.length > 30) events.shift() }
 
 // ---------- the player ----------
+const shown = () => getView()?.renderer?.getContents?.() ?? []
+// v56: the page asked for (the door, the contents, a place kept), also when it is the right one of two; a page turned: the first of the two
+export function want(index) { st.wanted = index }
+export const readingPage = () => reading() && shown().some(c => c.doc === st.doc) ? st.section : null
+// v56: the PDF page was drawn again (another window size): the same text on new nodes
+export function redrawn(doc) {
+  if (doc !== st.doc || !st.sents.length) return
+  const b = build(doc)
+  if (b.str !== st.built.str) {                              // built while its text was still being drawn: taken again
+    if (!st.playing) { st.doc = null; return }
+    st.built = b; st.sents = b.sents; st.made = new Map(); st.jobs = new Map(); st.gen = (st.gen || 0) + 1; return playAt(Math.min(st.idx, b.sents.length - 1))
+  }
+  st.built.nodes = b.nodes
+  const s = st.sents[st.idx], m = st.marks[st.w]
+  if (reading() && s) { light('mantra-sent', range(s.s, s.e)); if (st.loaded && m) light('mantra-word', range(m.a, m.b)) }
+}
 function current() {
   const view = getView()
   // v51: two PDF pages side by side: the one clicked, else the first with text (the left half can be an empty page)
   const all = view?.renderer?.getContents?.() ?? []
-  const c = all.length < 2 ? all[0] : all.find(c => c.doc === st.wanted) ?? all.find(c => c.doc?.body?.textContent.trim()) ?? all[0]
-  return c ? { doc: c.doc, index: c.index ?? view.renderer.index } : null       // a PDF's page is not numbered by foliate
+  const c = all.length < 2 ? all[0] : all.find(c => c.doc === st.wanted || indexOf(c) === st.wanted) ?? all.find(c => c.doc?.body?.textContent.trim()) ?? all[0]
+  return c ? { doc: c.doc, index: indexOf(c) ?? view.renderer.index } : null       // a PDF's page is not numbered by foliate
 }
 
 function prepare() {
   const c = current()
   if (!c) return false
-  if (c.doc !== st.doc) {
+  if (c.doc !== st.doc || (!st.sents.length && isFixed(getView().renderer))) {     // v56: a PDF page's text comes after the page
     // v21 (R6 bug of p. 320): a new page forgets the old page's place AND its clip. Before, st.idx / st.loaded stayed, so
     // Play "resumed" the old page's half-played clip while it lit the new page's sentence of the same number; the real
     // start came only when that clip ended (Play -> sound 3.4-11 s, and a stop/restart when the old clip was already over)
@@ -343,8 +364,9 @@ const texts = new Map()                           // book|section -> its sentenc
 let plan = 0
 async function sectionTexts(n) {
   const key = getBook() + '|' + n, s = getView()?.book?.sections?.[n]
-  if (!s?.createDocument) return []
-  try { if (!texts.has(key)) texts.set(key, build(await s.createDocument()).sents.map(x => x.text)) } catch { return [] }
+  const get = s?.createDocument ?? s?.textDocument        // v56: a PDF's next pages too
+  if (!get) return []
+  try { if (!texts.has(key)) texts.set(key, build(await get.call(s)).sents.map(x => x.text)) } catch { return [] }
   return texts.get(key)
 }
 // v50 (ER2c): the cloned voice he chose and its model, null with Edge or Speechify
@@ -360,7 +382,7 @@ async function aheadClone(i) {
   for (let k = i + 1; k < st.sents.length && left > 0; k++, left--) make(k)
   const sections = getView()?.book?.sections || []
   for (let n = st.section + 1; hr && left > 0 && n < sections.length; n++) {
-    if (sections[n]?.linear === 'no' || !sections[n]?.createDocument) continue
+    if (sections[n]?.linear === 'no' || !(sections[n]?.createDocument ?? sections[n]?.textDocument)) continue
     const all = await sectionTexts(n)
     if (my !== plan || prefs.engine !== 'local' || book !== getBook()) return
     const some = all.slice(0, left)
@@ -392,10 +414,10 @@ async function warmSection(k, n, what) {
   const step = what === 'previous' ? -1 : 1
   while (k >= 0 && k < sections.length && sections[k]?.linear === 'no') k += step
   const key = getBook() + '|' + prefs.engine + '|' + voiceOf(prefs.engine) + '|' + k
-  if (k < 0 || k >= sections.length || k === st.section || warmed.has(key) || !sections[k]?.createDocument) return
+  if (k < 0 || k >= sections.length || k === st.section || warmed.has(key) || !(sections[k]?.createDocument ?? sections[k]?.textDocument)) return
   warmed.add(key)
   try {
-    const sents = build(await sections[k].createDocument()).sents
+    const sents = build(await (sections[k].createDocument ?? sections[k].textDocument).call(sections[k])).sents
     preMake(sents.slice(0, n).map(x => x.text))
     ev(what + ' page pre-made', `${Math.min(n, sents.length)} sentences of p${k + 1}`)
   } catch (e) { warmed.delete(key); ev(what + ' page not pre-made', e.message || '') }
@@ -529,8 +551,33 @@ function tick(my) {
   st.raf = requestAnimationFrame(() => tick(my))
 }
 
+// v56: a book of fixed pages (every text PDF). Before, its renderer's missing nextSection() was passed over in silence and page 1
+// was "the end of the book"
+async function nextFixed(my) {
+  const r = getView().renderer, all = getView().book.sections
+  let n = st.section + 1
+  while (all[n]?.linear === 'no') n++
+  if (n >= all.length) return stop('The end of the book.')
+  const here = () => shown().find(c => c.doc && indexOf(c) === n)
+  st.turning = true
+  try {
+    const beside = here()?.doc.defaultView?.frameElement?.parentElement
+    if (!beside) await r.goTo({ index: n })
+    else if (beside.style.display === 'none') await r.next()       // a tall window shows one of the two
+    if (here()) await textReady(here().doc)
+  } finally { st.turning = false }
+  if (my !== st.token) return
+  if (!here()) return failed({ error: `Page ${n + 1} could not be opened.` })
+  light('mantra-sent'); light('mantra-word')
+  st.wanted = here().doc; st.doc = null
+  const some = prepare()
+  ev('next page', some ? '' : 'no text on it')
+  playAt(some ? 0 : st.sents.length)
+}
+
 async function nextSection(my) {
   const view = getView()
+  if (isFixed(view?.renderer) && !view.renderer.nextSection) return nextFixed(my)
   const before = st.section
   st.turning = true
   try { await view?.renderer?.nextSection?.() } finally { st.turning = false }
@@ -584,6 +631,7 @@ export function toggle() {
 }
 
 async function begin() {
+  if (isFixed(getView()?.renderer)) { await textReady(current()?.doc); if (!st.playing) return }     // v56
   if (prepare() && !bookLang) { await findLang(1); if (!st.playing) return }
   if (!prepare()) { st.playing = false; paint(); return say('Nothing to read on this page.') }
   const s = st.sents[st.idx]
@@ -666,6 +714,7 @@ let warmTimer = 0
 export function warm(tries = 8) {
   clearTimeout(warmTimer)
   warmTimer = setTimeout(async () => {
+    if (isFixed(getView()?.renderer)) await textReady(current()?.doc)     // v56
     if (!st.playing && !bookLang && native && getView() && prepare()) await findLang(100)   // v47: before Play, so the footer tells the voice
     if (st.playing || prefs.engine !== 'edge' || !native || !getView()) return
     if (!prepare()) { if (tries > 0) warm(tries - 1); return }
