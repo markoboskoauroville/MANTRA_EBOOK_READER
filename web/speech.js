@@ -442,9 +442,10 @@ async function pieceAt(i) {
 }
 // a piece asked of him, once however often it is wanted
 function askIvan(text) {
-  const key = ivanKey(text)
+  const key = ivanKey(text), from = performance.now()
   if (!ivan.asked.has(key)) ivan.at = performance.now(), ivan.asked.set(key, ask(ivanReq(text)).catch(e => ({ ok: false, error: String(e?.message || e) })).then(r => {
     ivan.asked.delete(key)
+    const secs = (performance.now() - from) / 1000; if (secs > 25) ev('Voices on Modal took', secs.toFixed(1) + ' s')      // v58
     if (r?.ok) { ivan.got.add(key); if (!r.cached) { ivan.last = performance.now(); ivan.error = '' } return r }
     ivan.error = r?.why === 'late' ? '' : r?.error || 'Voices on Modal did not answer.'
     if (r?.why === 'refused') ivan.tries.set(key, (ivan.tries.get(key) || 0) + 1)
@@ -494,7 +495,12 @@ async function ivanRun() {
 }
 // while another voice reads for him it has its next sentence ready too
 async function spareFor(i, my) {
-  const e = under(); if (!e || st.by === 'ivan') return
+  const e = under(); if (!e || (PHONE && st.by === 'ivan')) return
+  if (st.by === 'ivan') {                          // v58: only when his next piece is not there yet
+    i = st.last
+    const next = herePieces().find(p => p.i > i)
+    if (next && await inCache(next.text) || my !== st.token) return
+  }
   if (i + 1 < st.sents.length) make(i + 1, false, e)
   else { const t = (await sectionTexts(st.section + 1))[0]; if (t && my === st.token && prefs.engine === 'ivan') preMake([t], e) }
 }
@@ -521,6 +527,9 @@ async function chooseIvan() {
 // is loaded; on 27.12.2026 at load 160 one took 96 s). After a late one nothing is waited for during 3 minutes: the clone
 // reads what it has ready, Edge the rest; then the clone is waited for again.
 const patience = text => (40 + text.length * 0.25) * 1000
+// v58 (the Mac; 31.12.2026: one answer of Modal took 33.9 s, 8.3 s of silence): between two clips he is waited for only this long, then the voice
+// under him, whose sentence is ready by then (spareFor), reads on. The first sentence after Play keeps its patience: the card may be waking up.
+const BETWEEN = 350
 const hurried = () => prefs.engine === 'local' && performance.now() < (st.hurry || 0)
 
 // v23 (R6): the next page's first sentences are made while this page is still read (a page turn was 0.2-0.9 s of silence:
@@ -592,7 +601,9 @@ async function playAt(i, from = -1) {
     else if (piece.ready) ivan.meanwhile = false
   }
   st.last = piece ? piece.j : i                   // the last sentence of this clip
-  const made = piece ? ivanClip(piece.text, my).then(r => PHONE ? r : ivanLead(r, piece, my)) : make(i, !hurried(), by)      // this sentence first (v29: never queued), then the ones after it
+  const between = !PHONE && st.clipEnd > (st.asked ?? 0) && performance.now() - st.clipEnd < 10000      // reading on from the clip before, not a new Play
+  st.clipEnd = null
+  const made = piece ? ivanClip(piece.text, my).then(r => PHONE || between ? r : ivanLead(r, piece, my)) : make(i, !hurried(), by)      // this sentence first (v29: never queued), then the ones after it
   ahead(i)
   // v5 (R6): an honest clock while the voice is made, never a frozen line
   const t0 = performance.now()
@@ -619,7 +630,7 @@ async function playAt(i, from = -1) {
   const slowly = !PHONE && piece && !piece.ready && under()       // v57, the Mac: he is not waited for without end either
   let late = 0
   try {
-    r = await (spare || slowly ? Promise.race([made, new Promise(ok => { late = setTimeout(ok, hurried() ? 3000 : patience(piece?.text ?? s.text), { ok: false, slow: true, error: 'the cloned voice is too slow' }) })]) : made)
+    r = await (spare || slowly ? Promise.race([made, new Promise(ok => { late = setTimeout(ok, hurried() ? 3000 : slowly && between ? BETWEEN : patience(piece?.text ?? s.text), { ok: false, slow: true, error: 'the cloned voice is too slow' }) })]) : made)
   } finally { clearInterval(wait); clearTimeout(late) }
   if (my !== st.token) return
   if (r?.slow && slowly) { ivan.meanwhile = true; ev('MODAL is late, ' + under() + ' reads on'); return playAt(i) }      // his clip is still made; he comes back at a piece's beginning
@@ -667,7 +678,7 @@ async function playAt(i, from = -1) {
     audio.playbackRate = prefs.speed
   }
   const doc = st.doc
-  audio.onended = () => { clipDone(i, my); if ((st.idx === i || piece) && st.doc === doc && st.playing && my === st.token) { ev('clip end'); playAt(st.last + 1) } }
+  audio.onended = () => { clipDone(i, my); if ((st.idx === i || piece) && st.doc === doc && st.playing && my === st.token) { ev('clip end'); st.clipEnd = performance.now(); playAt(st.last + 1) } }
   st.loaded = true; st.clipOf = { doc, i }; st.by = by
   if (prefs.engine === 'ivan') spareFor(i, my)
   if (!st.playing) return                       // paused while it was being made: Space plays it
