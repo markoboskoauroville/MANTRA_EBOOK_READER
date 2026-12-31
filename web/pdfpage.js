@@ -9,6 +9,7 @@ export const textReady = doc => drawn.get(doc) ?? Promise.resolve()
 
 // one drawing at a time in a page, none for the same size twice, the old text away before the new one
 function draw(onZoom, { doc, scale }, after) {
+  if (!doc) return                                          // the book was closed while the window changed: its frame is gone
   const size = scale * devicePixelRatio
   if (last.get(doc) === size) return drawn.get(doc)
   last.set(doc, size)
@@ -77,9 +78,26 @@ export function dressPage(doc, index, css) {
 // Every text node of a PDF page stands alone, with no space at a line's end. The place written in its style (percent of the page) tells
 // a new line (a space) from a new paragraph, column or heading (a line break); a hyphen at a line's end joins the word. Letters set
 // apart ("D I G I T A L N A") are one word. Replaced letter for letter, so a place in the text stays a place on the page.
-const SPACED = /^\p{Lu}{1,2}(?: \p{Lu}{1,2}){2,}$/u
+// letters set apart: "F E A T U R E", and "T O D A Y : W O R D P R E S S , P H P". pdf.js gives the gap between two words and the
+// gap between two letters the same one space, so the words are told by the marks after them and by the page's other words
+const SPACED = /^\p{L}(?: [\p{L}\p{N}](?! ?\p{Ll})| [:;,.!?&–-]){2,}$/u
+// the words of the book's pages seen so far, and the small ones every page has
+const WORDS = new Set('the and for of in on to by at is it an or no we you your our what how why who when with from all not are one two new od do na za iz se je su ne ni li po uz bez kod sve što kako tko kada ako ili što od te ti mi vi on ona to ovo tri dva happens against'.split(' '))
+const parts = (w, seen) => {                              // the longest known words that make the whole of it, or nothing
+  if (seen.has(w)) return [w.length]
+  for (let k = w.length - 2; k >= 2; k--) if (seen.has(w.slice(0, k))) { const rest = parts(w.slice(k), seen); if (rest) return [k, ...rest] }
+  return null
+}
+function closeUp(t) {
+  return t.replace(/[\p{L}\p{N}](?: [\p{L}\p{N}])+/gu, run => {
+    const cuts = new Set(); let at = 0
+    for (const n of parts(run.replaceAll(' ', '').toLowerCase(), WORDS) ?? []) cuts.add(at += n)
+    return [...run].map((c, i) => c !== ' ' ? c : cuts.has((i + 1) / 2) ? ' ' : '\u00AD').join('')
+  }).replace(/ (?=[:;,.!?])/g, '\u00AD')
+}
 export function pdfSeams(doc) {
   const page = Number(/height=([\d.]+)/.exec(doc.querySelector('meta[name=viewport]')?.content ?? '')?.[1]) || 842
+  for (const e of doc.querySelectorAll('.textLayer span')) if (!SPACED.test(e.textContent)) for (const w of e.textContent.toLowerCase().match(/\p{L}{4,}/gu) ?? []) WORDS.add(w)
   let was = null
   return {
     before(node, str) {                                     // [the text so far, what stands between it and this node]
@@ -94,6 +112,6 @@ export function pdfSeams(doc) {
       if (/\p{L}-$/u.test(str) && /^\p{Ll}/u.test(node.nodeValue)) return [str.slice(0, -1) + '\u00AD', '']
       return [str, ' ']
     },
-    text: t => SPACED.test(t) ? t.replaceAll(' ', '\u00AD') : t,
+    text: t => SPACED.test(t) ? closeUp(t) : t,
   }
 }

@@ -24,6 +24,7 @@ extension Speech {
                 return ["engine": "local", "id": n, "name": Speech.title(n), "lang": str(o["language"]), "gender": g == "notSpecified" ? "" : g,
                         "label": str(o["display_name"])]
             }]
+        case "ivan": return modal.rows()          // v57 (Modal.swift)
         case "edge":
             var picks: [String] = []
             guard let v = list(Speech.engineURL + "/edge/voices", timeout: 20, { picks = ($0["picks"] as? [String]) ?? [] }) else { return ["ok": false, "error": "Edge: the Voice Engine is not running."] }

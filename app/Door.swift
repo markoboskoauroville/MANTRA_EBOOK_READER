@@ -6,8 +6,8 @@
 //   GET  /devices               the output devices (name, uid, default)
 //   POST /open {path}           a book (any kind the reader opens)
 //   POST /play, /pause, /next, /prev (a page), /goto {page} (1-based)
-//   POST /engine {engine: live|local|edge}, /voice {voice}
-//   v48 the voices' search window: POST /voices/window {open}, /voices/filter {search?, engines? [live|local|edge], language?, v49 stars? 0-10 (N and more), sort? ""|stars|popular};
+//   POST /engine {engine: live|local|edge|modal}, /voice {voice}
+//   v48 the voices' search window: POST /voices/window {open}, /voices/filter {search?, engines? [live|local|edge|modal], language?, v49 stars? 0-10 (N and more), sort? ""|stars|popular};
 //   GET /voices  the rows it shows now, its filters, the languages offered, the name on the Voice button;
 //   POST /voices/choose {engine, voice}, /voices/sample {engine, voice} (again = stop)
 //   v49 his stars: POST /voices/rate {engine, voice, stars: 1-10, 0 = none} or {.., press: n} (a click on the page's n-th star);
@@ -95,6 +95,7 @@ final class Door {
         func withState(_ extra: [String: Any] = [:]) {
             page("window.mantraDoor ? window.mantraDoor.state() : null") { s in
                 var out = (s as? [String: Any]) ?? ["open": false]
+                if let e = out["engine"] as? String { out["engine"] = Door.outside(e) }
                 // v23: "playing" is the reader's (reading or not); the native player's own flag is "sounding" (a clip
                 // audible now), false for a moment between two sentences. Before, it overwrote "playing" and every
                 // gap between clips looked like the reading had stopped (the "stop" seen on p. 320)
@@ -173,30 +174,36 @@ final class Door {
             pageCall("window.mantraDoor.goto(\(n))")
         case ("POST", "/engine"):
             let e = ((a["engine"] as? String) ?? "").lowercased()
-            guard ["live", "local", "edge"].contains(e) else { return done(["ok": false, "message": "engine: live, local or edge"]) }
+            guard ["live", "local", "edge", "modal"].contains(e) else { return done(["ok": false, "message": "engine: live, local, edge or modal"]) }
+            if e == "modal" { return pageCall("window.mantraDoor.engineNow('ivan')") }     // v57
             pageCall("window.mantraDoor.engine(\(Door.js(e)))")
         case ("POST", "/voice"):
             guard let v = a["voice"] as? String, !v.isEmpty else { return done(["ok": false, "message": "voice is required"]) }
             pageCall("window.mantraDoor.voice(\(Door.js(v)))")
         case ("GET", "/voices"):        // v48 (ER4)
-            page("window.mantraDoor.voices()") { r in done((r as? [String: Any]) ?? ["ok": false, "message": "the page is not ready"]) }
+            page("window.mantraDoor.voices()") { r in
+                guard var o = r as? [String: Any] else { return done(["ok": false, "message": "the page is not ready"]) }
+                o["engines"] = (o["engines"] as? [String])?.map(Door.outside)
+                o["rows"] = (o["rows"] as? [[String: Any]])?.map { x in var x = x; x["engine"] = Door.outside((x["engine"] as? String) ?? ""); return x }
+                done(o)
+            }
         case ("POST", "/voices/window"): pageCall("window.mantraDoor.voicesWindow(\((a["open"] as? Bool) ?? true))")
         case ("POST", "/voices/filter"):
             var f: [String: Any] = [:]
             for k in ["search", "language"] { if let v = a[k] as? String { f[k] = v } }
-            if let e = a["engines"] as? [String] { f["engines"] = e }
+            if let e = a["engines"] as? [String] { f["engines"] = e.map(Door.inside) }
             if let n = Door.int(a["stars"]) { guard (0...10).contains(n) else { return done(["ok": false, "message": "stars: 0 to 10"]) }; f["stars"] = n }
             if let o = a["sort"] as? String { guard ["", "stars", "popular"].contains(o) else { return done(["ok": false, "message": "sort: stars, popular or empty"]) }; f["sort"] = o }
             guard let d = try? JSONSerialization.data(withJSONObject: f), let t = String(data: d, encoding: .utf8) else { return done(["ok": false]) }
             pageCall("window.mantraDoor.voicesFilter(\(t))")
         case ("GET", "/voices/ratings"): done(Stars.shared.all)      // v49 (ER4b)
         case ("POST", "/voices/rate"):
-            guard let e = a["engine"] as? String, let v = a["voice"] as? String else { return done(["ok": false, "message": "engine and voice are required"]) }
+            guard let e = (a["engine"] as? String).map(Door.inside), let v = a["voice"] as? String else { return done(["ok": false, "message": "engine and voice are required"]) }
             if let n = Door.int(a["press"]), (1...10).contains(n) { return pageCall("window.mantraDoor.voicePress(\(Door.js(e)), \(Door.js(v)), \(n))") }
             guard let n = Door.int(a["stars"]), (0...10).contains(n) else { return done(["ok": false, "message": "stars: 1 to 10, 0 = none"]) }
             pageCall("window.mantraDoor.voiceRate(\(Door.js(e)), \(Door.js(v)), \(n))")
         case ("POST", "/voices/choose"), ("POST", "/voices/sample"):
-            guard let e = a["engine"] as? String, let v = a["voice"] as? String else { return done(["ok": false, "message": "engine and voice are required"]) }
+            guard let e = (a["engine"] as? String).map(Door.inside), let v = a["voice"] as? String else { return done(["ok": false, "message": "engine and voice are required"]) }
             pageCall("window.mantraDoor.\(path == "/voices/choose" ? "voiceChoose" : "voiceSample")(\(Door.js(e)), \(Door.js(v)))")
         case ("POST", "/speed"):        // v45
             func num(_ k: String) -> Double? { (a[k] as? NSNumber)?.doubleValue ?? (a[k] as? String).flatMap(Double.init) }
@@ -218,10 +225,13 @@ final class Door {
             reader?.webView.evaluateJavaScript("window.mantraOutRefresh && window.mantraOutRefresh()", completionHandler: nil)
             withState()
         default:
-            done(["ok": false, "message": "GET /export; POST /export {path, replace | stop}; GET /state /text /pages /words /selection /contents /devices /voices /voices/ratings; POST /select {from, to | page | none} /copy /view {page|text} /pages/drawer {open} /pages/select {pages | all | none} /pages/copy /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /prepare {on} /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
+            done(["ok": false, "message": "GET /export; POST /export {path, replace | stop}; GET /state /text /pages /words /selection /contents /devices /voices /voices/ratings; POST /select {from, to | page | none} /copy /view {page|text} /pages/drawer {open} /pages/select {pages | all | none} /pages/copy /voices/window {open} /voices/filter {search, engines, language, stars, sort} /voices/rate {engine, voice, stars} /voices/choose {engine, voice} /voices/sample {engine, voice} /open {path} /play /pause /prepare {on} /next /prev /goto {page} /fullscreen {on, ui} /engine {live|local|edge|modal} /voice {voice} /speed {speed | step} /device {name} /strip {db, mute} /menu {name}"])
         }
     }
 
+    /// v57: MODAL is "ivan" inside the page (the name it has on the phone)
+    private static func inside(_ e: String) -> String { e == "modal" ? "ivan" : e }
+    private static func outside(_ e: String) -> String { e == "ivan" ? "modal" : e }
     private static func int(_ x: Any?) -> Int? { (x as? NSNumber)?.intValue ?? (x as? String).flatMap(Int.init) }
     private static func js(_ s: String) -> String {
         let d = try? JSONSerialization.data(withJSONObject: [s]); let a = d.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"

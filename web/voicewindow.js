@@ -6,9 +6,9 @@
 // speech.js gives the hooks: ask, now() {engine, id, name, lang}, choose(row), sample(row), sampling().
 import { flatSelect, closeAll } from './flatselect.js'
 
-export const ENGINE = { local: 'Local clone', edge: 'Edge', live: 'Speechify' }
+export const ENGINE = { local: 'Local clone', edge: 'Edge', live: 'Speechify', ivan: 'Voices on Modal' }
 const $ = s => document.querySelector(s)
-const lists = { local: [], edge: [], live: [] }, notes = {}, busy = new Set()
+const lists = { ivan: [], local: [], edge: [], live: [] }, notes = {}, busy = new Set()
 const want = { search: '', engines: new Set(), language: '', stars: 0, sort: '' }      // no engine on = every engine; language: 'hr', '-' = not set
 let his = { stars: {}, chosen: {} }                               // key -> 1 to 10, key -> times chosen
 let hooks = null, open = false, trouble = ''
@@ -19,7 +19,7 @@ const langName = l => { try { return names.of(l) } catch { return l } }
 const plain = s => (s || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase()
 const keyOf = r => r.engine + '|' + r.id
 const starsOf = r => his.stars[keyOf(r)] || 0
-const all = () => [...lists.local, ...lists.edge, ...lists.live]
+const all = () => Object.values(lists).flat()
 
 // a voice is found by the beginning of any word of its name
 function found(r, words) {

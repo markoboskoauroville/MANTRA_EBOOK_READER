@@ -41,7 +41,7 @@ export function drawer(on) {
   return true
 }
 // another book
-export async function pagesReset() { sel.clear(); anchor = 0; job++; clear(); say(''); if (open || localStorage.pagesOpen) drawer(true) }
+export async function pagesReset() { sel.clear(); anchor = 0; job++; clear(); say(''); if (window.mantraPhone) drawer(false); else if (open || localStorage.pagesOpen) drawer(true) }      // 56.8: on a phone the drawer lies over the book, so a new book begins without it
 function clear() { seen?.disconnect(); near.clear(); cells = []; $('#pgList').replaceChildren() }
 
 async function build() {
@@ -56,8 +56,14 @@ async function build() {
   $('#pgList').append(...cells)
   mark(true); paint()
   requestAnimationFrame(() => setTimeout(() => { openMs = Math.max(1, Math.round(performance.now() - t0)) }))
-  real = !!v.book.scanned || (await ask({ type: 'pagesInfo' }))?.count === n
-  if (v !== getView() || cells.length !== n) return
+  const mine = cells
+  real = !!v.book.scanned
+  // 56.8: a PDF whose file was not ready at the first asking was drawn as empty sheets for good: it is asked again
+  for (let k = 0; !real && k < (native && !v.renderer?.setStyles ? 5 : 1); k++) {
+    if (k) await new Promise(ok => setTimeout(ok, 500 * k))
+    real = (await soon(ask({ type: 'pagesInfo' }), 15000))?.count === n
+    if (v !== getView() || cells !== mine) return
+  }
   if (!real) names(v)
   seen = new IntersectionObserver(es => {
     for (const e of es) { const i = cells.indexOf(e.target); e.isIntersecting ? near.add(i) : near.delete(i) }
@@ -73,6 +79,8 @@ function names(v) {
   } }
   walk(v.book.toc)
 }
+// an answer that never comes must not stop the pictures after it
+const soon = (p, ms) => Promise.race([p, new Promise(ok => setTimeout(ok, ms, null))])
 let drawing = 0
 async function draw() {
   if (drawing >= 2) return
@@ -82,12 +90,16 @@ async function draw() {
   try {
     let el
     if (real) {
-      const src = (await ask({ type: 'thumb', i }))?.src
-      if (src) { el = new Image(); el.src = src; await el.decode() }
+      const src = (await soon(ask({ type: 'thumb', i }), 12000))?.src
+      if (!src) throw new Error('no picture of page ' + (i + 1))
+      el = new Image(); el.src = src; await el.decode()
     } else el = await card(i)
     if (el) { el.classList.add('pg-img'); c.firstChild.replaceChildren(el) }
     c.dataset.d = '2'; if (!firstMs) firstMs = Math.max(1, Math.round(performance.now() - t0))
-  } catch { c.dataset.d = '2' }
+  } catch {                                                             // 56.8: asked again, three times in all; before, one miss left the sheet empty for good
+    const tries = c.dataset.tries = Number(c.dataset.tries || 0) + 1
+    if (tries < 3) setTimeout(() => { delete c.dataset.d; draw() }, 600 * tries); else c.dataset.d = '2'
+  }
   drawing--; draw()
 }
 async function card(i) {

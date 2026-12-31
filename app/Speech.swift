@@ -6,6 +6,7 @@
 //           POST /v1/audio/speech with exact:true = measured word times); no key on this Mac.
 //   edge  = (v10, R8) Microsoft Edge's neural voices, free, no key: also through the Voice Engine (/say engine "edge"), which
 //           holds edge-tts and upgrades it when Microsoft changes its token; marks are Edge's word boundaries on the words.
+//   ivan  = (v57) MODAL: his cloned voices on a graphics card, the same two calls (Modal.swift).
 // KEYS: read at runtime from the key FILE he picks in Settings (the standard Open panel; the path is remembered in
 // UserDefaults "speechifyKeyFile"). Keys are found by shape (sk_...), rotated when one is spent or refused. A key is never
 // logged, never sent to the page: the page only learns the count, which one is in use and its last 4 characters.
@@ -32,6 +33,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     private var keysLoadedFrom = ""
     private let q = DispatchQueue(label: "speech.keys")
     private lazy var preparing = Prepare(self)  // v50 (ER2c): a whole chapter made before it is read (Prepare.swift)
+    let modal = Modal()                         // v57
     private let cloneLock = NSLock()
     private var cloneAsked = 0, cloneLast = Date.distantPast
     private var cloneLangs: [String: String] = [:]      // v55: the clones as last listed, id -> language
@@ -111,6 +113,15 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
         case "voices":              // v48 (ER4): every voice of one engine, for the search window (Voices.swift)
             let e = (b["engine"] as? String) ?? ""
             DispatchQueue.global(qos: .userInitiated).async { reply(self.voiceRows(e)) }
+        case "ivan":                // v57: Voices on Modal: set up, and the voices as last listed (check = asked now)
+            let check = (b["check"] as? Bool) ?? false
+            DispatchQueue.global(qos: .userInitiated).async { reply(self.modal.status(check: check)) }
+        case "ivanAddress":
+            modal.setAddress((b["url"] as? String) ?? "")
+            DispatchQueue.global(qos: .userInitiated).async { reply(self.modal.status(check: true)) }
+        case "ivanKeyFile":
+            modal.chooseKeyFile()
+            DispatchQueue.global(qos: .userInitiated).async { reply(self.modal.status(check: true)) }
         case "stars":               // v49 (ER4b): his stars and how often he chose each voice (Stars.swift)
             reply(Stars.shared.all)
         case "rate":
@@ -138,7 +149,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
             let model = (b["model"] as? String) ?? "pocket"
             let book = (b["book"] as? String) ?? "book"
             DispatchQueue.global(qos: .userInitiated).async {
-                reply(self.sentence(text: text, engine: engine, voice: voice, model: model, book: book, ready: (b["ready"] as? Bool) ?? false))
+                reply(self.sentence(text: text, engine: engine, voice: voice, model: model, book: book, ready: (b["ready"] as? Bool) ?? false, lang: (b["lang"] as? String) ?? ""))
             }
         default: replyHandler(nil, "unknown \(type)")
         }
@@ -173,11 +184,12 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     /// ahead = asked by Prepare, not by the reading; ready = only when it is made already (v51)
-    func sentence(text: String, engine: String, voice: String, model: String, book: String, ahead: Bool = false, ready: Bool = false) -> [String: Any] {
+    func sentence(text: String, engine: String, voice: String, model: String, book: String, ahead: Bool = false, ready: Bool = false, lang: String = "") -> [String: Any] {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return ["ok": false, "error": "empty sentence"] }
         let liveVoice = voice.isEmpty ? Speech.voiceID : voice, liveModel = model.hasPrefix("simba") ? model : Speech.models[0]
-        let who = engine == "live" ? "live|\(liveVoice)|\(liveModel)" : engine == "edge" ? "edge2|\(voice)" : "local2|\(voice)|\(model)"
+        let hr = lang.isEmpty ? "hr" : lang
+        let who = engine == "ivan" ? "modal|\(voice)|\(hr)" : engine == "live" ? "live|\(liveVoice)|\(liveModel)" : engine == "edge" ? "edge2|\(voice)" : "local2|\(voice)|\(model)"
         let dir = bookDir(book), base = clip(who, text, book)
         let mp3 = base.appendingPathExtension("mp3"), js = base.appendingPathExtension("json")
         // v9 (R9, R6 point 4): the clip is handed over as its FILE (played natively on the chosen device), never as base64
@@ -186,6 +198,15 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
             return ["ok": true, "file": mp3.path, "marks": marks, "cached": true]
         }
         if ready { return ["ok": false, "error": "not made yet"] }
+        if engine == "ivan" {
+            let r = modal.make(text, voice: voice, lang: hr)
+            guard let (audio, guess) = r.made else { return ["ok": false, "why": r.why, "error": r.error] }
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            guard (try? audio.write(to: mp3, options: .atomic)) != nil else { return ["ok": false, "why": "none", "error": "The clip could not be kept."] }
+            let marks = (try? Pauses.loudness(mp3)).map { Pauses.fit(guess, text, $0) } ?? guess
+            if let m = try? JSONSerialization.data(withJSONObject: marks) { try? m.write(to: js, options: .atomic) }
+            return ["ok": true, "file": mp3.path, "marks": marks, "cached": false]
+        }
         let counts = engine == "local" && !ahead
         if counts { cloneLock.lock(); cloneAsked += 1; cloneLock.unlock() }
         defer { if counts { cloneLock.lock(); cloneAsked -= 1; cloneLast = Date(); cloneLock.unlock() } }
@@ -298,7 +319,7 @@ final class Speech: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     /// audio_data of an answer in Speechify's shape
-    private static func audio(_ j: [String: Any]) -> Data? {
+    static func audio(_ j: [String: Any]) -> Data? {
         (j["audio_data"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 

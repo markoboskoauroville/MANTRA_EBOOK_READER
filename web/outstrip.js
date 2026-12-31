@@ -4,6 +4,7 @@
 import { flatList } from './flatselect.js'
 const native = window.webkit?.messageHandlers?.audio
 const $ = s => document.querySelector(s)
+const DEFAULT = window.mantraPhone ? 'As the phone plays' : 'Mac default'
 
 function paint(st) {
   if (!st) return
@@ -11,7 +12,7 @@ function paint(st) {
   $('#outDbText').textContent = st.db <= -60 ? 'off' : `${st.db > 0 ? '+' : ''}${Math.round(st.db)} dB`
   $('#outMute').classList.toggle('on', !!st.mute)
   $('#outDev').title = 'Sound out: ' + st.device
-  $('#outName').textContent = st.device_uid ? st.device : 'Mac default'
+  $('#outName').textContent = st.device_uid ? st.device : DEFAULT
   chosen = st.device_uid || ''
 }
 
@@ -25,7 +26,7 @@ async function fill() {
 let menu = null
 export async function openOut() {
   await fill()                                                    // a device plugged in since: listed when the menu opens
-  menu.open([{ label: 'Mac default', value: '', on: !chosen }, 'line', ...list.map(d => ({ label: d.name, value: d.uid, on: d.uid === chosen }))],
+  menu.open([{ label: DEFAULT, value: '', on: !chosen }, 'line', ...list.map(d => ({ label: d.name, value: d.uid, on: d.uid === chosen }))],
     async uid => paint((await native.postMessage({ type: 'device', name: uid })).state))
 }
 

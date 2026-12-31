@@ -22,27 +22,30 @@ const native = window.webkit?.messageHandlers?.speech
 const ask = m => native ? native.postMessage(m) : Promise.resolve({ ok: false, error: 'Reading aloud works in the app.' })
 
 const BLOCKS = 'p,div,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,dd,dt,figcaption,pre,section,article,tr,caption,header,footer,aside'
+const PHONE = !!window.mantraPhone
 const MAX = 900                                   // a sentence longer than this is read in parts, cut at a word
 
 let getView = () => null, getBook = () => '', savePlace = () => {}
 let prefs = { engine: 'live', voice: 'gwyneth', model: 'pocket', speed: 1, edgeVoice: 'en-US-AvaMultilingualNeural',
               live: { id: 'beatrice_32', model: 'simba-3.2', name: 'Beatrice' } }   // LOCAL = gwyneth (Marko, 19.12.2026)
-const ENGINES = { live: 'Speechify', local: 'cloned', edge: 'Edge' }
+const ENGINES = { live: 'Speechify', local: 'cloned', edge: 'Edge', ivan: 'Modal' }
 // v47 (ER2, Marko 27.12.2026: "I want books to be read by this voice"): a Croatian book has its own choice of engine and
 // voice, kept apart from the other books' (prefs.hr); until he chooses another it is the cloned voice ivan on LOCAL.
 // The model decides the language (Croatian = omnivoice), so in a Croatian book it is not a choice.
 const HR = { engine: 'local', voice: 'ivan', edgeVoice: 'hr-HR-GabrijelaNeural' }
+if (PHONE) HR.engine = HR.under = 'live', HR.live = { id: 'bartol', model: 'simba-3.5', name: 'Bartol' }      // Speechify's own Croatian voice
 let bookLang = null, others = null                // null = not known yet; others = the other books' choice while hr is in use
-const pick = () => ({ engine: st.standIn?.from ?? prefs.engine, voice: prefs.voice, edgeVoice: prefs.edgeVoice, live: prefs.live })
+const pick = () => ({ engine: st.standIn?.from ?? prefs.engine, voice: prefs.voice, edgeVoice: prefs.edgeVoice, live: prefs.live, ...(prefs.under && { under: prefs.under }), ...(prefs.clone && { clone: prefs.clone }) })
 // v48: a clone's model follows the voice's language too, not only the book's
 const croatian = () => bookLang === 'hr' || status.engine.langs?.[prefs.voice] === 'hr'
-const modelOf = () => prefs.engine === 'live' ? prefs.live.model : croatian() ? 'omnivoice' : prefs.model
+// Speechify's simba-3.2 speaks English only; simba-3.5 (October 2026) speaks 48 languages, Croatian too, when it is told which
+const modelOf = (e = prefs.engine) => e === 'live' ? (PHONE && bookLang && !['en', 'other'].includes(bookLang) ? 'simba-3.5' : prefs.live.model) : e === 'ivan' || croatian() ? 'omnivoice' : prefs.model
 const savePrefs = () => ask({ type: 'setPrefs', prefs: others ? { ...prefs, hr: pick(), ...others } : { ...prefs, ...pick() } })
 function useLang(l) {
   bookLang = l
   if ((l === 'hr') === !!others) return
   const now = pick(); st.standIn = null
-  if (l === 'hr') { others = now; Object.assign(prefs, HR, prefs.hr) } else { prefs.hr = now; Object.assign(prefs, others); others = null }
+  if (l === 'hr') { others = now; Object.assign(prefs, HR, prefs.hr); if (PHONE && prefs.live.id === 'beatrice_32') prefs.live = HR.live } else { prefs.hr = now; Object.assign(prefs, others); others = null }
   paint()
 }
 // the book says hr, or the text of the page shown is Croatian (a scan and a PDF name no language, some books a wrong one)
@@ -58,7 +61,7 @@ async function findLang(least) {
   const r = await ask({ type: 'language', text })
   if (!bookLang && book === getBook()) useLang(r?.lang || 'other')
 }
-const voiceOf = e => e === 'edge' ? prefs.edgeVoice : e === 'live' ? prefs.live.id : prefs.voice
+const voiceOf = e => e === 'ivan' ? prefs.clone || 'ivan' : e === 'edge' ? prefs.edgeVoice : e === 'live' ? prefs.live.id : prefs.voice
 let st = { playing: false, sents: [], idx: 0, doc: null, section: -1, token: 0, made: new Map(),
            marks: [], w: -1, raf: 0, turning: false, loaded: false, stepped: false }
 let status = { keys: { count: 0 }, engine: { up: false, voices: [] }, edge: { up: false } }
@@ -302,8 +305,8 @@ function preAsk(req, urgent, keep = false) {
   return job
 }
 
-function make(i, urgent = false) {
-  const key = prefs.engine + '|' + voiceOf(prefs.engine) + '|' + modelOf() + '|' + i
+function make(i, urgent = false, e = prefs.engine) {
+  const key = e + '|' + voiceOf(e) + '|' + modelOf(e) + '|' + i
   const old = st.jobs?.get(key)
   if (urgent && old && !old.started) preRun(old)                   // v29: Play needs it now: out of the queue
   if (st.made.has(key) && urgent) {                                 // a pre-make that was dropped is asked again
@@ -312,7 +315,7 @@ function make(i, urgent = false) {
   }
   if (!st.made.has(key)) {
     const text = st.sents[i].text
-    const req = { type: 'sentence', text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: modelOf(), book: getBook() }   // v5: text already squeezed
+    const req = { type: 'sentence', text, engine: e, voice: voiceOf(e), model: modelOf(e), book: getBook(), ...(PHONE && { lang: bookLang || '' }) }   // v5: text already squeezed
     // LOCAL: one at a time, in reading order (the engine makes one clip at a time anyway; prePump keeps it so). EDGE and
     // LIVE are network calls that wait on the service, so they are asked side by side
     const job = preAsk(req, urgent)
@@ -331,8 +334,8 @@ function make(i, urgent = false) {
 }
 
 // v43: a failed answer is not kept: the next ask for this sentence goes to the engine again
-function forget(i) {
-  const key = prefs.engine + '|' + voiceOf(prefs.engine) + '|' + modelOf() + '|' + i
+function forget(i, e = prefs.engine) {
+  const key = e + '|' + voiceOf(e) + '|' + modelOf(e) + '|' + i
   st.made.delete(key); st.jobs?.delete(key)
 }
 
@@ -343,6 +346,7 @@ function ahead(i) {
     return
   }
   if (prefs.engine === 'local') return aheadClone(i)
+  if (prefs.engine === 'ivan') return ivanRun()
   // v29: EDGE ahead by length, not by count: about 25 s of speech (400 letters), at most 12 sentences. Edge now takes 6-9 s
   // a clip; 4 short index entries (1.5 s each) were less than that and left 4-6 s silences
   // v45: at 4x the same text is over in a quarter of the time, so more of it is made ahead
@@ -389,6 +393,130 @@ async function aheadClone(i) {
     preMake(some); left -= some.length
   }
 }
+// ---------- the Croatian voice (56.7; 56.12: his 21 cloned voices on Modal): a graphics card that sleeps until it is asked ----------
+// prefs.engine stays 'ivan', prefs.clone is the voice, prefs.under the voice that was reading when he was chosen. The card needs about 3 s
+// for a clip and 0.43 s more for each second of sound: a sentence of 4 s comes slower than it is heard, 10 s come faster. So short sentences
+// are joined into pieces, always at the same places of a section (a piece made once is found again); the light goes through a piece
+// sentence by sentence. Play WAITS for the clone and counts the seconds (Marko's order of 31.12.2026: no other voice in his place without
+// a word on the screen). Another voice reads only while he is called in the middle of a reading, when he tapped it, or when the clone cannot come.
+const PIECE = 150                                 // letters, about 10 s
+const IVAN_AHEAD = 4                              // pieces
+const ivan = {
+  got: new Set(), asked: new Map(), tries: new Map(), last: -Infinity, at: 0, again: 0, timer: 0, spare: 0, error: '', meanwhile: false,      // error: why he will not come by himself
+  get awake() { return performance.now() - this.last < 60000 },            // the card sleeps a minute after its last sentence
+}
+const ivanKey = t => voiceOf('ivan') + '|' + t
+const under = () => {
+  if (!PHONE) return status.edge?.up ? 'edge' : status.engine?.up ? 'local' : null       // v57, the Mac: Edge reads what he cannot, as with LOCAL
+  const can = { live: status.keys.count > 0, edge: !!status.address, local: !!status.address }
+  return [prefs.under, 'live', 'edge'].find(e => can[e]) ?? null
+}
+const ivanReq = text => ({ type: 'sentence', text, engine: 'ivan', voice: voiceOf('ivan'), model: 'omnivoice', book: getBook(), lang: bookLang && bookLang !== 'other' ? bookLang : 'hr' })
+const ivanLine = e => { const n = voiceNow('ivan').name; return `${ivan.error || (ivan.awake ? n + ' is late,' : n + ' is waking up,')} ${voiceNow(e).name} reads on.` }
+function pieces(texts) {
+  const out = []
+  for (let i = 0, j = 0, n = 0; j < texts.length; j++) {
+    n += texts[j].length + 1
+    const rest = j + 1 === texts.length
+    if (n < PIECE && !rest && !(n >= PIECE * .6 && n + texts[j + 1].length > PIECE * 1.7)) continue      // a long sentence is not hung on: the first sound would wait for it
+    if (n < PIECE * .6 && out.length) out.at(-1).j = j; else out.push({ i, j })       // a short end belongs to the piece before it
+    i = j + 1; n = 0
+  }
+  return out
+}
+const joined = (texts, p) => texts.slice(p.i, p.j + 1).join(' ')
+function herePieces() {
+  if (st.cut?.sents !== st.sents || st.cut.n !== st.sents.length) { const t = st.sents.map(s => s.text); st.cut = { sents: st.sents, n: t.length, all: pieces(t).map(p => ({ ...p, text: joined(t, p) })) } }
+  return st.cut.all
+}
+const inCache = async text => { const r = await ask({ ...ivanReq(text), ready: true }); ivan.got[r?.ok ? 'add' : 'delete'](ivanKey(text)); return !!r?.ok }
+// the piece to play from sentence i: the section's own one when i begins it or it is made already; else from i to its end, with the next one if that is short
+async function pieceAt(i) {
+  const all = herePieces(), k = all.findIndex(p => i <= p.j), c = all[k]
+  if (await inCache(c.text)) return { ...c, ready: true }
+  if (c.i === i) return c
+  const t = st.sents.map(s => s.text); let p = { i, j: c.j }
+  if (joined(t, p).length < PIECE * .6 && all[k + 1]) p.j = all[k + 1].j
+  p.text = joined(t, p)
+  return { ...p, ready: await inCache(p.text) }
+}
+// a piece asked of him, once however often it is wanted
+function askIvan(text) {
+  const key = ivanKey(text)
+  if (!ivan.asked.has(key)) ivan.at = performance.now(), ivan.asked.set(key, ask(ivanReq(text)).catch(e => ({ ok: false, error: String(e?.message || e) })).then(r => {
+    ivan.asked.delete(key)
+    if (r?.ok) { ivan.got.add(key); if (!r.cached) { ivan.last = performance.now(); ivan.error = '' } return r }
+    ivan.error = r?.why === 'late' ? '' : r?.error || 'Voices on Modal did not answer.'
+    if (r?.why === 'refused') ivan.tries.set(key, (ivan.tries.get(key) || 0) + 1)
+    ivan.again = performance.now() + ({ late: 1000, refused: 1000 }[r?.why] ?? 20000)
+    ev('no clip from Voices on Modal', (r?.error || '').slice(0, 80))
+    return r
+  }))
+  return ivan.asked.get(key)
+}
+// waited for as long as he is on his way
+async function ivanClip(text, my) {
+  for (;;) {
+    const r = await askIvan(text)
+    if (r?.ok || r?.why !== 'late' || my !== st.token) return r
+    await new Promise(ok => setTimeout(ok, 1000))
+  }
+}
+// v57 (the Mac; measured 31.12.2026: 2.2 s of silence after a first piece of 8 s at 1.2x): the card makes the second piece while the first is
+// heard, so the first one, made now, begins only as early as the second can be there in time. The clock on the screen goes on meanwhile.
+const makes = text => 4.3 + text.length / 14.5 * .43        // seconds for a piece, measured on the T4, half a second to spare
+async function ivanLead(r, piece, my) {
+  const next = herePieces().find(p => p.i > piece.j)
+  if (!r?.ok || r.cached || !next || my !== st.token || ivan.got.has(ivanKey(next.text))) return r
+  const wait = makes(next.text) - ((r.marks?.at(-1)?.t ?? 0) + .5) / prefs.speed
+  if (wait > 0) await Promise.race([new Promise(ok => setTimeout(ok, wait * 1000)), ...[ivan.asked.get(ivanKey(next.text))].filter(Boolean)])
+  return r
+}
+async function ivanNext(n) {                      // the next n pieces after what is read or waited for, across the pages
+  const busy = st.playing || st.loaded, sections = getView()?.book?.sections || []
+  const out = busy ? herePieces().filter(p => p.i > (st.last ?? st.idx)).map(p => p.text) : [(await pieceAt(st.idx)).text, ...herePieces().filter(p => p.i > st.idx).map(p => p.text)]
+  for (let k = st.section + 1; out.length < n && k < sections.length; k++) if (sections[k]?.linear !== 'no') { const t = await sectionTexts(k); out.push(...pieces(t).map(p => joined(t, p))) }
+  return out.slice(0, n)
+}
+async function ivanRun() {
+  clearTimeout(ivan.timer)
+  if (prefs.engine !== 'ivan' || !native || !st.sents.length) return
+  const pause = ivan.again - performance.now()
+  if (pause > 0) { ivan.timer = setTimeout(ivanRun, pause); return }
+  const texts = await ivanNext(IVAN_AHEAD * Math.max(1, Math.ceil(prefs.speed)))
+  if (prefs.engine !== 'ivan') return
+  for (const t of texts) {
+    if (ivan.asked.size >= 2) return              // the card makes one at a time: the second waits there, so nothing is lost between two
+    if (ivan.asked.size && performance.now() - ivan.at < 250) { ivan.timer = setTimeout(ivanRun, 250); return }      // never beside each other: the one needed first must come there first
+    const key = ivanKey(t)
+    if (!ivan.got.has(key) && !ivan.asked.has(key) && !(ivan.tries.get(key) > 1)) askIvan(t).then(ivanRun)
+  }
+}
+// while another voice reads for him it has its next sentence ready too
+async function spareFor(i, my) {
+  const e = under(); if (!e || st.by === 'ivan') return
+  if (i + 1 < st.sents.length) make(i + 1, false, e)
+  else { const t = (await sectionTexts(st.section + 1))[0]; if (t && my === st.token && prefs.engine === 'ivan') preMake([t], e) }
+}
+async function chooseIvan() {
+  let his = await ask({ type: 'ivan' })
+  if (!his?.set) return false                                      // nothing set up: Settings opens at his place
+  if (his.voices && !his.voices.length) { say('asking for the list of Voices on Modal…'); his = await ask({ type: 'ivan', check: true }); say(his.voices?.length ? '' : his.why) }
+  if (his.voices?.length && !his.voices.includes(voiceOf('ivan'))) prefs.clone = his.voices[0]
+  coming = 'ivan'; paint()
+  if (!bookLang && getView() && prepare()) await findLang(1)
+  if (coming !== 'ivan') return true
+  coming = null
+  if (st.standIn) { prefs.engine = st.standIn.from; st.standIn = null }
+  if (prefs.engine !== 'ivan') { prefs.under = prefs.engine; prefs.engine = 'ivan'; savePrefs(); ev('engine', 'ivan') }
+  ivan.again = 0; ivan.tries.clear(); ivan.error = ''; ivan.meanwhile = st.playing && !!under()      // the voice reading now goes on until he is there
+  paint()
+  if (!st.playing && !st.loaded && getView() && prepare() && !st.stepped) st.idx = firstOnPage()
+  if (st.playing && ivan.meanwhile) say(ivanLine(under()))
+  ivanRun()
+  return true
+}
+
 // a sentence of the clone is waited for this long (on a quiet Mac it needs about 0.15 s a letter, 12 s more when the model
 // is loaded; on 27.12.2026 at load 160 one took 96 s). After a late one nothing is waited for during 3 minutes: the clone
 // reads what it has ready, Edge the rest; then the clone is waited for again.
@@ -404,9 +532,9 @@ const hurried = () => prefs.engine === 'local' && performance.now() < (st.hurry 
 // in the app's cache (keyed by text + voice per book, cleared only by Settings > Clear), so a page read once starts at
 // once for ever.
 const warmed = new Set()
-function preMake(texts) {
+function preMake(texts, e = prefs.engine) {
   for (const t of texts)
-    preAsk({ type: 'sentence', text: t, engine: prefs.engine, voice: voiceOf(prefs.engine), model: modelOf(), book: getBook() }, false, true)
+    preAsk({ type: 'sentence', text: t, engine: e, voice: voiceOf(e), model: modelOf(e), book: getBook(), ...(PHONE && { lang: bookLang || '' }) }, false, true)
 }
 async function warmSection(k, n, what) {
   const sections = getView()?.book?.sections
@@ -455,29 +583,46 @@ async function playAt(i, from = -1) {
   light('mantra-sent', range(s.s, s.e))
   await follow(range(s.s, Math.min(s.e, s.s + 1)))
   place(s)
-  const made = make(i, !hurried())              // this sentence first (v29: never queued), then the ones after it
+  let by = prefs.engine, piece = null
+  if (by === 'ivan') {
+    piece = await pieceAt(i)
+    if (my !== st.token) return
+    if (ivan.meanwhile && piece.ready && piece.i < i) piece = { ...piece, ready: false }                  // he begins at the beginning of a piece
+    if (!piece.ready && under() && (ivan.meanwhile || ivan.error)) { by = under(); piece = null }
+    else if (piece.ready) ivan.meanwhile = false
+  }
+  st.last = piece ? piece.j : i                   // the last sentence of this clip
+  const made = piece ? ivanClip(piece.text, my).then(r => PHONE ? r : ivanLead(r, piece, my)) : make(i, !hurried(), by)      // this sentence first (v29: never queued), then the ones after it
   ahead(i)
   // v5 (R6): an honest clock while the voice is made, never a frozen line
   const t0 = performance.now()
   const wait = setInterval(() => {
     if (my !== st.token) return
     const secs = Math.round((performance.now() - t0) / 1000)
-    say(`${edgeNote ? (st.standIn?.from === 'local' ? 'The cloned voice did not answer, so Edge reads. ' : 'Edge was refused, so a local clone reads. ') : ''}making the ${ENGINES[prefs.engine] || prefs.engine} voice… ${secs} s`)
+    say(`${edgeNote ? (st.standIn?.from === 'local' ? 'The cloned voice did not answer, so Edge reads. ' : 'Edge was refused, so a local clone reads. ') : ''}making the ${ENGINES[by] || by} voice… ${secs} s`)
+    if (piece) {
+      const n = voiceNow('ivan').name
+      say(ivan.awake ? `making the voice of ${n}… ${secs} s` : `${n} is waking up on the graphics card… ${secs} s`)
+      if (secs >= 4 && under()) { const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = `Read with ${voiceNow(under()).name} meanwhile`
+        b.onclick = () => { ivan.meanwhile = true; if (st.playing) playAt(st.idx) }; $('#rstatus').append(' ', b) }
+    }
     // the local engine can be slow when the Mac is short of memory: offer the voice that is ready now
     if (prefs.engine === 'local' && secs >= 4 && (status.edge?.up || status.keys.count)) {
-      const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = status.edge?.up ? 'Read with Edge now' : 'Read with Speechify now'
-      b.onclick = () => { setPref('engine', status.edge?.up ? 'edge' : 'live'); if (!st.playing) playAt(st.idx) }
+      const b = document.createElement('a'); b.className = 'mp-link'; const quick = status.edge?.up ? 'edge' : 'live'; b.textContent = { edge: 'Read with Edge now', live: 'Read with Speechify now' }[quick]
+      b.onclick = () => { setPref('engine', quick); if (!st.playing) playAt(st.idx) }
       $('#rstatus').append(' ', b)
     }
   }, 1000)
   let r
   // v47: the clone is not waited for without end; the clip it is still making is kept for the next reading
   const spare = prefs.engine === 'local' && !st.standIn && status.edge?.up
+  const slowly = !PHONE && piece && !piece.ready && under()       // v57, the Mac: he is not waited for without end either
   let late = 0
   try {
-    r = await (spare ? Promise.race([made, new Promise(ok => { late = setTimeout(ok, hurried() ? 3000 : patience(s.text), { ok: false, slow: true, error: 'the cloned voice is too slow' }) })]) : made)
+    r = await (spare || slowly ? Promise.race([made, new Promise(ok => { late = setTimeout(ok, hurried() ? 3000 : patience(piece?.text ?? s.text), { ok: false, slow: true, error: 'the cloned voice is too slow' }) })]) : made)
   } finally { clearInterval(wait); clearTimeout(late) }
   if (my !== st.token) return
+  if (r?.slow && slowly) { ivan.meanwhile = true; ev('MODAL is late, ' + under() + ' reads on'); return playAt(i) }      // his clip is still made; he comes back at a piece's beginning
   const took = (performance.now() - t0) / 1000
   if (took > 0.3) console.log(`[speech] sentence ${i} ready in ${took.toFixed(2)} s (${prefs.engine}${r?.cached ? ', cache' : ''})`)
   // v10 (R8): EDGE refused (Microsoft changed or refused its service): read on with LOCAL and say so
@@ -500,10 +645,18 @@ async function playAt(i, from = -1) {
     return playAt(i)
   }
   if (r?.ok && st.edgeRetry === i) st.edgeRetry = null
+  // the clone cannot come: the voice under him reads this sentence and the line says why; that one failed too: he is waited for, when he is on his way
+  if (!r?.ok && piece && under()) { by = under(); piece = null; st.last = i; r = await make(i, true, by); if (my !== st.token) return }
+  if (!r?.ok && prefs.engine === 'ivan' && !piece) {
+    forget(i, by)
+    if (!ivan.error) { piece = await pieceAt(i); if (my !== st.token) return; st.last = piece.j; by = 'ivan'; r = await ivanClip(piece.text, my); if (my !== st.token) return }
+  }
   if (!r?.ok) return failed(r)
-  if (!edgeNote) say('')
+  if (!edgeNote) say(prefs.engine === 'ivan' && !piece ? ivanLine(by) : '')
   edgeNote = false
-  st.marks = (r.marks || []).map(m => ({ t: m.t, a: s.map[Math.min(m.s, s.map.length - 1)], b: s.map[Math.min(m.e, s.map.length - 1)] }))
+  const map = piece ? st.sents.slice(piece.i, piece.j + 1).flatMap(x => x.map) : s.map         // a sentence's map ends with its end: the space between two
+  st.marks = (r.marks || []).map(m => ({ t: m.t, a: map[Math.min(m.s, map.length - 1)], b: map[Math.min(m.e, map.length - 1)] }))
+  if (piece && from < 0 && piece.i < i) from = s.s
   const first = from < 0 ? -1 : st.marks.findIndex(m => m.b > from)
   st.w = first > 0 ? first - 1 : -1
   if (nativeAudio) audio.load(r.file, prefs.speed, first > 0 ? st.marks[first].t : 0)            // v9: the clip's file, played by the app on the chosen device
@@ -514,15 +667,16 @@ async function playAt(i, from = -1) {
     audio.playbackRate = prefs.speed
   }
   const doc = st.doc
-  audio.onended = () => { clipDone(i, my); if (st.idx === i && st.doc === doc && st.playing && my === st.token) { ev('clip end'); playAt(i + 1) } }
-  st.loaded = true; st.clipOf = { doc, i }
+  audio.onended = () => { clipDone(i, my); if ((st.idx === i || piece) && st.doc === doc && st.playing && my === st.token) { ev('clip end'); playAt(st.last + 1) } }
+  st.loaded = true; st.clipOf = { doc, i }; st.by = by
+  if (prefs.engine === 'ivan') spareFor(i, my)
   if (!st.playing) return                       // paused while it was being made: Space plays it
   try { await audio.play() } catch (e) { if (my === st.token) return failed({ error: 'The sound could not start: ' + e.message }) }
   if (st.asked && st.p2s == null) {
     st.p2s = Math.round(performance.now() - st.asked); st.p2sFrom = r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made now'
     console.log(`[speech] Play -> sound ${st.p2s} ms (${st.p2sFrom})`)
   }
-  ev('sound', `${r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made ' + took.toFixed(1) + ' s'}${first > 0 ? ', from the word' : ''}`)
+  ev('sound', `${by}, ${r.cached ? 'cache' : took < 0.05 ? 'pre-made' : 'made ' + took.toFixed(1) + ' s'}${first > 0 ? ', from the word' : ''}`)
   st.clip = { t0: performance.now(), speed: prefs.speed, late: 0 }
   tick(my)
 }
@@ -545,6 +699,12 @@ function tick(my) {
     st.w = w
     if (st.clip) st.clip.late = Math.max(st.clip.late, (t - st.marks[w].t) / prefs.speed * 1000)
     const m = st.marks[w], r = range(m.a, m.b)
+    if (m.a >= st.sents[st.idx].e && st.idx < st.last) {              // the next sentence of the same clip
+      while (st.idx < st.last && m.a >= st.sents[st.idx].e) st.idx++
+      const s = st.sents[st.idx]
+      if (st.clipOf) st.clipOf.i = st.idx
+      repaint(); light('mantra-sent', range(s.s, s.e)); place(s)
+    }
     light('mantra-word', r)
     follow(r)
   }
@@ -668,10 +828,11 @@ export function readFrom(doc, x, y) {
   if (i < 0) return false
   const t = st.sents[i]
   if (off > t.s) while (off < t.e && /\s/.test(str[off])) off++
+  if (prefs.engine === 'ivan') return go(off > t.s && off < t.e ? off : -1)            // his piece, from this word
   if (off > t.s && off < t.e && nativeAudio) {      // v51 (Q95): the sentence is made already: its clip, from this word
     const token = st.token
-    ask({ type: 'sentence', ready: true, text: t.text, engine: prefs.engine, voice: voiceOf(prefs.engine), model: modelOf(), book: getBook() })
-      .catch(() => null).then(r => { if (st.sents[i] === t && st.token === token) go(r?.ok ? off : -1) })
+    const has = e => ask({ type: 'sentence', ready: true, text: t.text, engine: e, voice: voiceOf(e), model: modelOf(e), book: getBook(), ...(PHONE && { lang: bookLang || '' }) })
+    has(prefs.engine).catch(() => null).then(r => { if (st.sents[i] === t && st.token === token) go(r?.ok ? off : -1) })
     return true
   }
   return go(-1)
@@ -702,7 +863,7 @@ export function step(d) {
 
 // a new book, or the reader moved to another chapter by hand: reading stops
 export function reset() {
-  sampling = null; prepReset()
+  sampling = null; prepReset(); ivan.got.clear()
   stop('', 'a new book or view'); unlight(); st.doc = null; st.sents = []; st.idx = 0; st.loaded = false; st.stepped = false; st.made = new Map(); audio.removeAttribute('src')
 }
 // v18 (R6, strategy 19.12: "cache the first sentences of the page the moment a book or page opens (EDGE is free), so
@@ -753,9 +914,9 @@ export function watchNav(view) {
 function say(text, offerLocal) {
   const el = $('#rstatus')
   el.textContent = text || ''
-  if (offerLocal && prefs.engine === 'live') {
-    const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = 'Read with a local clone'
-    b.onclick = () => { setPref('engine', 'local'); toggle() }
+  if (offerLocal && prefs.engine === 'live' && (!PHONE || status.address)) {
+    const b = document.createElement('a'); b.className = 'mp-link'; b.textContent = PHONE ? 'Read with Edge' : 'Read with a local clone'
+    b.onclick = () => { setPref('engine', PHONE ? 'edge' : 'local'); toggle() }
     el.append(' ', b)
   }
 }
@@ -767,6 +928,12 @@ function paint() {
   $('#speedNow').textContent = label(prefs.speed)
   $('#slower').classList.toggle('end', prefs.speed === SPEEDS[0]); $('#faster').classList.toggle('end', prefs.speed === SPEEDS.at(-1))
   $('#voiceName').textContent = voiceNow().name
+  if (PHONE) for (const e of document.querySelectorAll('[data-engine]')) e.classList.toggle('chosen', e.dataset.engine === (coming ?? voiceNow().engine))
+  if (PHONE) {                                    // Edge is the Croatian one: in a Croatian book its two voices are two buttons
+    const two = bookLang === 'hr' && (coming ?? voiceNow().engine) === 'edge'
+    document.body.classList.toggle('edge-hr', two)
+    for (const e of document.querySelectorAll('[data-edge]')) e.classList.toggle('chosen', e.dataset.edge === prefs.edgeVoice)
+  }
   prepLook()
   mark()
   // settings
@@ -821,26 +988,41 @@ export async function initSpeech(viewGetter, bookGetter, placeSaver) {
   $('#slower').onclick = () => stepSpeed(-1)
   $('#faster').onclick = () => stepSpeed(1)
   for (const e of document.querySelectorAll('[data-model]')) e.onclick = () => setPref('model', e.dataset.model)
+  if (!PHONE) {                                   // v57: Voices on Modal on the Mac (the phone has its own row: android.js)
+    $('[data-vw]').insertAdjacentHTML('beforebegin', '<span class="eng" data-vw="ivan">Voices on Modal</span>')
+    const row = document.createElement('div'); row.className = 'row'
+    row.innerHTML = `<div class="mp-label">Voices on Modal (my cloned voices)</div>
+      <div class="line"><input class="mp-input" id="mdAddr" placeholder="https:// address of the voices" autocomplete="off" spellcheck="false"><button class="mp-btn" id="mdUse">Use</button></div>
+      <div class="line"><span class="v" id="mdKey"></span><button class="mp-btn" id="mdFile">Choose key file…</button></div><div class="q" id="mdLine"></div>`
+    $('#modelRow').before(row)
+    const show = m => { if (document.activeElement !== $('#mdAddr')) $('#mdAddr').value = m.address || ''; $('#mdKey').textContent = m.keyFile || 'no key file chosen'
+      $('#mdLine').textContent = !m.set ? 'Not used.' : m.why || (m.voices?.length ? `${m.voices.length} voices` : 'The list of voices is not here yet: press Use.') }
+    const now = async m => { if (m.type !== 'ivan') $('#mdLine').textContent = 'asking…'; show(await ask(m)) }
+    $('#mdUse').onclick = () => now({ type: 'ivanAddress', url: $('#mdAddr').value })
+    $('#mdFile').onclick = () => now({ type: 'ivanKeyFile' })
+    $('#settingsLink').addEventListener('click', () => now({ type: 'ivan' })); now({ type: 'ivan' })
+  }
   initVoiceWindow({ ask, now: voiceNow, choose, sample, sampling: () => sampling })
   initPrepare({ ask, view: getView, book: getBook, clone: cloneNow, texts: sectionTexts, ready: async () => { if (!bookLang && prepare()) await findLang(1) } })
   $('#chooseKey').onclick = async () => { const k = await ask({ type: 'chooseKeyFile' }); if (k) status.keys = k; paint() }
-  $('#clearCache').onclick = async () => { prepReset(); const s = await ask({ type: 'clearCache' }); if (s?.keys) status = s; paint() }
+  $('#clearCache').onclick = async () => { prepReset(); ivan.got.clear(); const s = await ask({ type: 'clearCache' }); if (s?.keys) status = s; paint() }
   $('#showCache').onclick = () => ask({ type: 'showCache' })
   $('#settingsLink').onclick = () => settings(true)
   $('#closeSettings').onclick = () => settings(false)
   window.mantraRead = { toggle, settings, step, start }
   const p = await ask({ type: 'getPrefs' })
   if (p?.prefs) prefs = { ...prefs, ...p.prefs }
+  if (PHONE) for (const x of [prefs, prefs.hr]) if (x) { delete x.phone; if (x.engine === 'phone') x.engine = 'live' }      // chosen before 56.6, when the phone's own voice was here
   prefs.speed = onScale(prefs.speed) ?? 1
   await refresh()
 }
 
 // ---------- v48 (ER4): the voice in use, another one chosen, a voice heard before it is chosen (voicewindow.js) ----------
 const title = n => n.split(/[-_ ]+/).map(w => w[0]?.toUpperCase() + w.slice(1)).join(' ')
-function voiceNow() {                             // his choice, also while another engine stands in for one sentence
-  const p = pick(), id = p.engine === 'edge' ? p.edgeVoice : p.engine === 'live' ? p.live.id : p.voice
-  const name = p.engine === 'live' ? p.live.name : p.engine === 'local' ? title(id)
-    : id.split('-').pop().replace(/Neural$/, '').replace(/([a-z])([A-Z])/g, '$1 $2')
+function voiceNow(e = pick().engine) {            // his choice, also while another engine stands in for one sentence
+  const p = { ...pick(), engine: e }, id = p.engine === 'ivan' ? voiceOf('ivan') : p.engine === 'edge' ? p.edgeVoice : p.engine === 'live' ? p.live.id : p.voice
+  const name = p.engine === 'live' ? p.live.name : p.engine === 'local' || p.engine === 'ivan' ? title(id)
+    : id === 'hr-HR-SreckoNeural' ? 'Srećko' : id.split('-').pop().replace(/Neural$/, '').replace(/([a-z])([A-Z])/g, '$1 $2')
   return { engine: p.engine, id, name, lang: bookLang }
 }
 // the reading held at its sentence, with nothing of the old voice left to go on with
@@ -859,13 +1041,14 @@ export async function choose(r) {
   sampling = null; hold()
   st.hurry = 0; st.standIn = null; st.edgeRetry = null
   prefs.engine = r.engine
-  if (r.engine === 'edge') prefs.edgeVoice = r.id
+  if (r.engine === 'ivan') { if (now.engine !== 'ivan') prefs.under = now.engine; prefs.clone = r.id; ivan.got.clear(); ivan.tries.clear(); ivan.error = ''; ivan.again = 0; ivan.meanwhile = false }
+  else if (r.engine === 'edge') prefs.edgeVoice = r.id
   else if (r.engine === 'live') prefs.live = { id: r.id, model: r.model, name: r.name }
   else { prefs.voice = r.id; status.engine.langs = { ...status.engine.langs, [r.id]: r.lang } }
   savePrefs(); paint(); say('')
   ev('voice chosen', r.engine + ' ' + r.id)
   countChoice(r)
-  if (on) goOn(); else warm()
+  if (on) goOn(); else if (r.engine === 'ivan') ivanRun(); else warm()
   return true
 }
 
@@ -884,8 +1067,8 @@ export async function sample(r) {
   let a
   if (r.engine === 'live' && r.preview) a = await ask({ type: 'preview', url: r.preview })       // Speechify's own, free
   else {
-    const text = sampleText(r.lang), hr = r.engine === 'local' && r.lang === 'hr'      // v55: a clone too; /v1/voices always names a language
-    a = await ask({ type: 'sentence', text, engine: r.engine, voice: r.id, model: r.engine === 'live' ? r.model : hr ? 'omnivoice' : prefs.model, book: 'samples' })
+    const text = sampleText(r.lang), hr = r.engine === 'ivan' || r.engine === 'local' && r.lang === 'hr'      // v55: a clone too; /v1/voices always names a language
+    a = await ask({ type: 'sentence', text, engine: r.engine, voice: r.id, model: r.engine === 'live' ? r.model : hr ? 'omnivoice' : prefs.model, book: 'samples', ...(PHONE && { lang: r.lang || 'en' }) })
   }
   if (sampling !== me) return false
   try {
@@ -899,6 +1082,33 @@ export async function sample(r) {
 // v9 (R9): for the API door (reader.js window.mantraDoor)
 export function doorState() { return { playing: st.playing, engine: prefs.engine, voice: voiceOf(prefs.engine), model: modelOf(), voices: status.engine.voices, language: bookLang, speed: prefs.speed, sentence: st.idx, sample: sampling?.key ?? null, last_clip: st.lastClip ?? null, play_to_sound_ms: st.p2s ?? null, play_from: st.p2sFrom ?? null, events: events.slice(-30) } }
 export function setEngine(e) { if (!['live', 'local', 'edge'].includes(e)) return false; setPref('engine', e); return true }
-export function setVoice(v) { if (!v) return false; if (prefs.engine === 'live') return chooseVoice('live', v); setPref(prefs.engine === 'edge' ? 'edgeVoice' : 'voice', v); return true }
+// the phone's engine buttons: the voice in use goes on until the other engine has made the sentence being read, then that
+// sentence begins again with the other voice: no silence between them. The choice belongs to the book's language
+let coming = null                                 // the engine tapped, not heard yet
+export async function switchEngine(e) {
+  if (e === 'ivan') return chooseIvan()
+  if ((e === 'live' && !status.keys.count) || ((e === 'edge' || e === 'local') && !status.address)) return false
+  coming = e; paint()
+  if (!bookLang && getView() && prepare()) await findLang(1)
+  if (coming !== e) return true
+  if (prefs.engine === 'ivan' && st.playing && st.loaded && st.by === e) { prefs.engine = e; savePrefs(); say('') }     // it reads already, under Ivan: it goes on
+  if (voiceNow().engine !== e) {
+    const asked = new Map(), t0 = performance.now()
+    const made = i => { const t = st.sents[i]?.text; if (!t) return null
+      if (!asked.has(t)) asked.set(t, ask({ type: 'sentence', text: t, engine: e, voice: voiceOf(e), model: modelOf(e), book: getBook(), lang: bookLang || '' })); return asked.get(t) }
+    while (st.playing && !st.standIn && performance.now() - t0 < 12000) {
+      const i = st.idx, t = st.sents[i]?.text, now = made(i); made(i + 1)
+      if (!now) break
+      const r = await now
+      if (coming !== e) return true                // another one was tapped meanwhile
+      if (!r?.ok || st.sents[st.idx]?.text === t) break       // ready, or its refusal is said by the reading itself
+    }
+  }
+  coming = null; say('')
+  if (st.standIn) { prefs.engine = st.standIn.from; st.standIn = null }
+  if (prefs.engine !== e) setPref('engine', e)
+  paint(); ev('engine', e); return true
+}
+export function setVoice(v) { if (!v) return false; const e = coming ?? prefs.engine; if (e === 'live' || e === 'ivan') return chooseVoice(e, v); setPref(e === 'edge' ? 'edgeVoice' : 'voice', v); return true }
 export async function chooseVoice(e, v) { const r = await voiceRow(e, v); return r ? choose(r) : false }
 export async function sampleVoice(e, v) { const r = await voiceRow(e, v); return r ? sample(r) : false }

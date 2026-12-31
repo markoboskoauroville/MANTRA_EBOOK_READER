@@ -3,10 +3,11 @@
 // {type:'open'} and {type:'place', key, cfi, fraction} back through webkit.messageHandlers.mantra.
 // In a plain browser (testing) the Open link is a file input and the place is kept in localStorage.
 import './polyfill.js'
-import './foliate/view.js'
+import { makeBook } from './foliate/view.js'
 import { makeScanBook, exportLines } from './scan.js'
+import { makeTextBook } from './pdftext.js'
 import { isFixed, indexOf, wrapPDF, dressPage } from './pdfpage.js'
-import { initSpeech, want, readingPage, redrawn, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook, chooseVoice, sampleVoice } from './speech.js'
+import { initSpeech, want, readingPage, redrawn, reading, highlightCSS, toggle as readToggle, step as readStep, reset as readReset, onLoad as readOnLoad, warm as readWarm, watchNav, onRelocate as readRelocate, readFrom, settings, doorState, setEngine, setVoice, setSpeed, stepSpeed, openSpeed, setBook, chooseVoice, sampleVoice, switchEngine } from './speech.js'
 import { voiceWindow, filterVoices, voicesState, rateVoice, pressStar } from './voicewindow.js'
 import { prepLook, prepStart, prepStop, prepState, prepContents } from './prepare.js'
 import { initSelect, watchSelect, selected, selectPage, select, words } from './select.js'
@@ -28,7 +29,7 @@ const bookCSS = () => `
   html, body { background: #1e1a16 !important; color: #e9e0d0 !important; }
   body { font-size: ${fontSize}% !important; }
   ${face === 'sans' ? `body, h1, h2, h3, h4, h5, h6, p, span, div, li, td, th, dt, dd, blockquote, em, strong, b, i, small, font, a, cite, q, sup, sub { font-family: ${SANS} !important; }` : ''}
-  p, li, blockquote, dd { line-height: 1.55; text-align: justify; hyphens: auto; -webkit-hyphens: auto; widows: 2; orphans: 2; }
+  p, li, blockquote, dd { line-height: 1.55; text-align: ${window.mantraPhone ? 'start' : 'justify'}; hyphens: auto; -webkit-hyphens: auto; widows: 2; orphans: 2; }
   a:link, a:visited { color: #ffb56b !important; }
   h1, h2, h3, h4, h5, h6, p, span, div, li, td, th, dt, dd, blockquote, em, strong, b, i, small, font { color: inherit !important; background-color: transparent !important; }
   img, svg { max-width: 100%; }
@@ -40,6 +41,9 @@ const bookCSS = () => `
 // v4: a scanned book (app/Scan.swift recognises the pages, scan.js lays them out). scan = the open one, or null
 const scanAsk = m => window.webkit?.messageHandlers?.scan?.postMessage(m) ?? Promise.resolve(null)
 let scan = null
+// a text PDF has the same two views as a scan: PAGE (as printed) and TEXT (pdftext.js); the choice is kept per book. Only on the phone so far
+let pdf = null                                 // { file, name, key, view } of the open one
+const pdfView = k => window.mantraPhone && localStorage['pdfView:' + k] === 'text' ? 'text' : 'page'
 
 const lang = x => !x ? '' : typeof x === 'string' ? x : x[Object.keys(x)[0]]
 const people = a => (Array.isArray(a) ? a : [a]).filter(Boolean)
@@ -123,14 +127,16 @@ function relocate({ detail }) {
   saveTimer = setTimeout(() => savePlace(cfi), 400)
 }
 
+const pageOf = cfi => { const m = /^epubcfi\(\/6\/(\d+)/.exec(cfi || ''); return m ? m[1] / 2 - 1 : null }
 function savePlace(cfi) {
   if (!cfi) return
+  if (pdf?.view === 'text') { if (cfi.includes('!')) localStorage['textPlace:' + key] = cfi; cfi = `epubcfi(/6/${(pageOf(cfi) + 1) * 2})` }
   if (native) post({ type: 'place', key, cfi })
   else localStorage['place:' + key] = cfi
 }
 
 function keys(e) {
-  if (e.target?.closest?.('select,input')) return
+  if (e.target?.closest?.('select,input,textarea') || e.target?.isContentEditable) return
   // v42: Space by mode. READ: Space = next page, Control+Space (or Shift+Space) = the page before. AUDIO: Space = play / pause
   if (e.key === ' ' && !e.metaKey && !e.altKey) {
     e.preventDefault()
@@ -153,11 +159,18 @@ function keys(e) {
   else if (['ArrowUp', 'k'].includes(e.key)) { e.preventDefault(); chapterStep(-1) }     // v32: previous chapter
 }
 
+let opening = 0
 async function open(file, name, bookKey, lastCfi, startIndex) {
+  const mine = ++opening, late = () => mine !== opening     // another book was asked for while this one was being opened: that one stays
   $('#err').textContent = ''
-  if (!file?.sections) { scan = null; showScanNav() }
+  if (!file?.sections) {
+    scan = null
+    pdf = /\.pdf$/i.test(name || '') ? { file, name, key: bookKey || name, view: pdfView(bookKey || name) } : null
+    showScanNav()
+  } else pdf = null
   voiceKey = scan ? scan.key : (bookKey || name || '')
-  readReset()
+  readReset(); clearTimeout(saveTimer)                       // the place of the book left is not the new one's
+  try { view?.renderer?.destroy?.() } catch {}              // or it goes on watching the window's size, with its page gone
   view?.remove()
   view = document.createElement('foliate-view')
   $('#page').append(view)
@@ -165,8 +178,13 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   try {
     // v51: pdf.js's worker gets the functions this Mac's web engine lacks (foliate/pdf.js names the worker when it is loaded)
     if (/\.pdf$/i.test(name || '')) { await import('./foliate/pdf.js'); globalThis.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./pdfworker.js', import.meta.url).toString() }
-    await view.open(file)
+    if (late()) return
+    if (pdf?.view === 'text') { const b = await makeBook(file); if (late()) return; wrapPDF(b); file = makeTextBook(b) }
+    if (/\.txt$/i.test(name || '') && !file?.sections) { const t = await (typeof file === 'string' ? (await fetch(file)).text() : file.text()); const { makeNote } = await import('./note.js'); if (late()) return; file = makeNote(t) }
+    const it = view; await it.open(file)
+    if (late()) return
   } catch (e) {
+    if (late()) return
     view.remove(); view = null
     showError(`${name || 'This file'} could not be opened: ${e.message || e}`)
     return
@@ -174,7 +192,7 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   $('#empty').style.display = 'none'
   const { book } = view
   setBook(scan ? null : book.metadata?.language)   // v47: a scan's language is only the OCR's setting
-  if (/\.pdf$/i.test(name || '') && !scan) wrapPDF(book, redrawn)            // v56
+  if (pdf?.view === 'page') wrapPDF(book, redrawn)            // v56
   const r = view.renderer
   if (isFixed(r)) {                           // v56: Play begins on the page asked for, or on the first of the two turned to
     const { goTo, next, prev } = r
@@ -205,6 +223,10 @@ async function open(file, name, bookKey, lastCfi, startIndex) {
   document.title = title
   buildToc(book); pagesReset()
   if (!lastCfi && !native) lastCfi = localStorage['place:' + key]
+  if (pdf?.view === 'text') {                   // the app keeps the page; the place inside its text is kept here
+    const fine = localStorage['textPlace:' + key], at = startIndex ?? pageOf(lastCfi)
+    if (fine?.includes('!') && pageOf(fine) === at) { lastCfi = fine; startIndex = null } else { startIndex = at; lastCfi = '' }
+  }
   await view.init({ lastLocation: lastCfi || startIndex || null, showTextStart: !lastCfi && !startIndex })
 }
 
@@ -230,19 +252,26 @@ async function openScan(info) {
 }
 
 function showScanNav() {
-  $('#scanNav').hidden = !scan
-  for (const e of document.querySelectorAll('[data-view]')) e.classList.toggle('chosen', e.dataset.view === scan?.view)
+  $('#scanNav').hidden = !scan && !(pdf && window.mantraPhone)
+  for (const e of document.querySelectorAll('[data-view]')) e.classList.toggle('chosen', e.dataset.view === (scan ?? pdf)?.view)
   $('#ocrRow').hidden = !scan
   if (!scan) return
   const sel = $('#ocrLang')
   sel.innerHTML = ''
-  sel.append(new Option('Automatic (the Mac finds the language)', 'auto', false, scan.lang === 'auto'))
+  sel.append(new Option(window.mantraPhone ? 'Automatic (Latin letters)' : 'Automatic (the Mac finds the language)', 'auto', false, scan.lang === 'auto'))
   for (const l of scan.langs || []) sel.append(new Option(l, l, false, l === scan.lang))
   for (const l of scan.unsupported || []) sel.append(new Option(l + ' (not recognised)', 'x:' + l))
   $('#ocrNote').textContent = ''
 }
 
 async function switchView(v) {
+  if (!scan && pdf && window.mantraPhone && pdf.view !== v) {
+    const { file, name, key: k } = pdf, on = doorState().playing, i = pageNow()
+    localStorage['pdfView:' + k] = v
+    await open(file, name, k, '', Math.max(0, i))
+    if (on) readToggle()                        // it was reading: it goes on, from the top of the same page
+    return
+  }
   if (!scan || scan.view === v) return
   const index = view?.renderer?.getContents?.()?.[0]?.index ?? 0
   const r = await scanAsk({ type: 'view', view: v })
@@ -252,7 +281,7 @@ async function switchView(v) {
 async function setOcrLang(l) {
   if (!scan) return
   if (l.startsWith('x:')) {
-    $('#ocrNote').textContent = `${l.slice(2)}: this language is not recognised by the Mac's OCR. The book stays on Automatic.`
+    $('#ocrNote').textContent = `${l.slice(2)}: this language is not recognised by the ${window.mantraPhone ? "phone's" : "Mac's"} OCR. The book stays on Automatic.`
     $('#ocrLang').value = scan.lang
     return
   }
@@ -449,7 +478,7 @@ window.mantraDoor = {
   selected, select, words,                                          // v51 (ER3)
   selectPage: () => drawerHasKeys() ? selectPages({ all: true }).ok : selectPage(),
   canCopyPages, selectPages, pagesText, pagesSay, drawer, pages: pagesState,   // v52 (ER3b)
-  async view(v) { await switchView(v); return scan?.view === v },
+  async view(v) { await switchView(v); return (scan ?? pdf)?.view === v },
   state() {
     const loc = view?.lastLocation
     return { book: document.querySelector('#title')?.textContent || '', open: !!view, page: pageNow() + 1,
@@ -460,6 +489,7 @@ window.mantraDoor = {
     const c = view?.renderer?.getContents?.()?.[0]
     return c ? { ok: true, page: (indexOf(c) ?? pageNow()) + 1, text: (c.doc.querySelector('svg.scan') ?? c.doc.body).textContent.split('\n').map(s => s.trim()).filter(Boolean) } : null
   },
+  key: () => key,                                                    // the file of the book that is open
   play() { if (!doorState().playing) readGo(); return true },
   pause() { if (doorState().playing) readToggle(); return true },
   next() { view?.next(); return !!view },
@@ -468,6 +498,7 @@ window.mantraDoor = {
   mode(m) { return setMode(m === 'read' ? 'book' : m, 'door') },
   goto(n) { if (!view) return false; view.goTo(Math.max(0, (n | 0) - 1)); return true },
   engine(e) { return setEngine(e) },
+  engineNow(e) { return switchEngine(e) },
   voice(v) { return setVoice(v) },
   // v48 (ER4): the voices' search window
   voices: voicesState,
