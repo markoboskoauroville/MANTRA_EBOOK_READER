@@ -4,7 +4,7 @@
 // Built on this Mac by build.sh (his word 25.12.2026).
 import AppKit
 
-let VERSION = 59
+let VERSION = 60
 let APP_NAME = "Ebook Reader (Mantra)"
 
 @main

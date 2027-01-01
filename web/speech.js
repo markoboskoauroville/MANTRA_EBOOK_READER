@@ -70,9 +70,11 @@ let status = { keys: { count: 0 }, engine: { up: false, voices: [] }, edge: { up
 // time (30 updates a second), smoothed between updates. In a plain browser (tests) it falls back to <audio>.
 const nativeAudio = window.webkit?.messageHandlers?.audio
 const audio = nativeAudio ? (() => {
-  const a = { file: '', started: false, playing: false, t: 0, at: 0, rate: 1, level: 0, onended: null }
+  const a = { file: '', clip: 0, started: false, playing: false, t: 0, at: 0, rate: 1, level: 0, onended: null }
   window.__mantraAudio = {
-    tick(t, level, playing, ended) {
+    tick(t, level, playing, ended, clip) {
+      // ER58c: a tick of the clip before, late: its old large time ran the band to the new clip's last sentence for good
+      if (clip !== undefined && clip !== a.clip) return
       a.t = t; a.at = performance.now(); a.level = level; a.playing = playing
       if (ended && a.onended) { a.started = false; a.onended() }
       window.dispatchEvent(new CustomEvent('mantra-level', { detail: level }))
@@ -83,11 +85,11 @@ const audio = nativeAudio ? (() => {
     set playbackRate(r) { a.rate = r; nativeAudio.postMessage({ type: 'rate', rate: r }) },
     get playbackRate() { return a.rate },
     set onended(f) { a.onended = f },
-    load(file, rate, from = 0) { a.file = file; a.rate = rate; a.started = false; a.from = a.t = from; a.at = performance.now() },
+    load(file, rate, from = 0) { a.clip++; a.file = file; a.rate = rate; a.started = false; a.from = a.t = from; a.at = performance.now() },
     get src() { return a.file },
     async play() {
       if (!a.file) throw new Error('nothing loaded')
-      const r = await nativeAudio.postMessage(a.started ? { type: 'resume' } : { type: 'play', file: a.file, rate: a.rate, from: a.from })
+      const r = await nativeAudio.postMessage(a.started ? { type: 'resume' } : { type: 'play', file: a.file, clip: a.clip, rate: a.rate, from: a.from })
       if (r && r.ok === false) throw new Error(r.error || 'the sound could not start')
       a.started = true; a.playing = true; a.at = performance.now()
     },

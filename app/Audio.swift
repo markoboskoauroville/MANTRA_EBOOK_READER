@@ -64,6 +64,7 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
     /// the one format of the whole chain: time/pitch refuses a mono 24 kHz mp3 (-10868), so every clip is converted to this
     private let fmt = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
     private var token = 0
+    private var clip = 0                                // the page's number of the clip, sent back with every tick (ER58c)
     private var startedAt: AVAudioFramePosition = 0
     private var level: Float = 0
     private var timer: Timer?
@@ -208,7 +209,7 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
     private func push(ended: Bool) {
-        let js = "window.__mantraAudio && window.__mantraAudio.tick(\(currentTime), \(level), \(playing), \(ended))"
+        let js = "window.__mantraAudio && window.__mantraAudio.tick(\(currentTime), \(level), \(playing), \(ended), \(clip))"
         webView?.evaluateJavaScript(js, completionHandler: nil)
         level *= 0.85
     }
@@ -220,7 +221,9 @@ final class NativeAudio: NSObject, WKScriptMessageHandlerWithReply {
         case "play":
             // only clips of the reader's own speech cache
             guard let p = b["file"] as? String, p.hasPrefix(Speech.cacheRootPath) else { return replyHandler(["ok": false, "error": "no such clip"], nil) }
-            if let e = play(path: p, rate: (b["rate"] as? NSNumber)?.floatValue ?? 1, from: (b["from"] as? NSNumber)?.doubleValue ?? 0) { return replyHandler(["ok": false, "error": e], nil) }
+            let was = clip
+            clip = (b["clip"] as? NSNumber)?.intValue ?? 0
+            if let e = play(path: p, rate: (b["rate"] as? NSNumber)?.floatValue ?? 1, from: (b["from"] as? NSNumber)?.doubleValue ?? 0) { clip = was; return replyHandler(["ok": false, "error": e], nil) }
             replyHandler(["ok": true], nil)
         case "pause": pause(); replyHandler(["ok": true], nil)
         case "resume": resume(); replyHandler(["ok": true], nil)
