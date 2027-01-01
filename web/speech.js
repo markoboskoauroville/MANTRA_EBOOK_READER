@@ -463,19 +463,22 @@ async function ivanClip(text, my) {
     await new Promise(ok => setTimeout(ok, 1000))
   }
 }
-// v57 (the Mac; measured 31.12.2026: 2.2 s of silence after a first piece of 8 s at 1.2x): the card makes the second piece while the first is
+// v57 (the phone from 56.15; measured 31.12.2026: 2.2 s of silence after a first piece of 8 s at 1.2x): the card makes the second piece while the first is
 // heard, so the first one, made now, begins only as early as the second can be there in time. The clock on the screen goes on meanwhile.
 const makes = text => 4.3 + text.length / 14.5 * .43        // seconds for a piece, measured on the T4, half a second to spare
 async function ivanLead(r, piece, my) {
   const next = herePieces().find(p => p.i > piece.j)
   if (!r?.ok || r.cached || !next || my !== st.token || ivan.got.has(ivanKey(next.text))) return r
   const wait = makes(next.text) - ((r.marks?.at(-1)?.t ?? 0) + .5) / prefs.speed
-  if (wait > 0) await Promise.race([new Promise(ok => setTimeout(ok, wait * 1000)), ...[ivan.asked.get(ivanKey(next.text))].filter(Boolean)])
+  // 56.15: looked at every 0.1 s, for after a cold start the second piece may not be asked for yet
+  for (const end = performance.now() + wait * 1000; performance.now() < end && my === st.token && !ivan.error && !ivan.got.has(ivanKey(next.text));) await new Promise(ok => setTimeout(ok, 100))
   return r
 }
+// 56.15: while another voice reads for him, a piece whose place is read before he can have made it is not asked for: else he stays one step behind to the end
+const tooLate = p => ivan.meanwhile && st.playing && st.sents.slice(st.last + 1, p.i).reduce((n, x) => n + x.text.length, 0) / 14.5 / prefs.speed < makes(p.text) * (1 + ivan.asked.size)
 async function ivanNext(n) {                      // the next n pieces after what is read or waited for, across the pages
   const busy = st.playing || st.loaded, sections = getView()?.book?.sections || []
-  const out = busy ? herePieces().filter(p => p.i > (st.last ?? st.idx)).map(p => p.text) : [(await pieceAt(st.idx)).text, ...herePieces().filter(p => p.i > st.idx).map(p => p.text)]
+  const out = busy ? herePieces().filter(p => p.i > (st.last ?? st.idx) && !tooLate(p)).map(p => p.text) : [(await pieceAt(st.idx)).text, ...herePieces().filter(p => p.i > st.idx).map(p => p.text)]
   for (let k = st.section + 1; out.length < n && k < sections.length; k++) if (sections[k]?.linear !== 'no') { const t = await sectionTexts(k); out.push(...pieces(t).map(p => joined(t, p))) }
   return out.slice(0, n)
 }
@@ -495,11 +498,14 @@ async function ivanRun() {
 }
 // while another voice reads for him it has its next sentence ready too
 async function spareFor(i, my) {
-  const e = under(); if (!e || (PHONE && st.by === 'ivan')) return
+  const e = under(); if (!e) return
   if (st.by === 'ivan') {                          // v58: only when his next piece is not there yet
     i = st.last
-    const next = herePieces().find(p => p.i > i)
-    if (next && await inCache(next.text) || my !== st.token) return
+    if (PHONE) await new Promise(ok => setTimeout(ok, (st.marks.at(-1)?.t ?? 0) / prefs.speed * 500))      // 56.15: looked at in the middle of the clip, for Speechify's letters are paid
+    if (my !== st.token) return
+    let next = herePieces().find(p => p.i > i)?.text
+    if (!next) { const t = await sectionTexts(st.section + 1), p = pieces(t)[0]; next = p && joined(t, p) }      // 56.15: at a chapter's end the next chapter's first piece
+    if (!next || await inCache(next) || my !== st.token) return
   }
   if (i + 1 < st.sents.length) make(i + 1, false, e)
   else { const t = (await sectionTexts(st.section + 1))[0]; if (t && my === st.token && prefs.engine === 'ivan') preMake([t], e) }
@@ -527,7 +533,7 @@ async function chooseIvan() {
 // is loaded; on 27.12.2026 at load 160 one took 96 s). After a late one nothing is waited for during 3 minutes: the clone
 // reads what it has ready, Edge the rest; then the clone is waited for again.
 const patience = text => (40 + text.length * 0.25) * 1000
-// v58 (the Mac; 31.12.2026: one answer of Modal took 33.9 s, 8.3 s of silence): between two clips he is waited for only this long, then the voice
+// v58 (the phone from 56.15; 31.12.2026: one answer of Modal took 33.9 s, 8.3 s of silence): between two clips he is waited for only this long, then the voice
 // under him, whose sentence is ready by then (spareFor), reads on. The first sentence after Play keeps its patience: the card may be waking up.
 const BETWEEN = 350
 const hurried = () => prefs.engine === 'local' && performance.now() < (st.hurry || 0)
@@ -597,13 +603,14 @@ async function playAt(i, from = -1) {
     piece = await pieceAt(i)
     if (my !== st.token) return
     if (ivan.meanwhile && piece.ready && piece.i < i) piece = { ...piece, ready: false }                  // he begins at the beginning of a piece
-    if (!piece.ready && under() && (ivan.meanwhile || ivan.error)) { by = under(); piece = null }
+    const whole = herePieces().find(p => i <= p.j), refused = whole.i < i && ivan.tries.has(ivanKey(whole.text))   // v59: a piece he refused is read to its end by the voice under him
+    if (!piece.ready && under() && (ivan.meanwhile || ivan.error || refused)) { by = under(); piece = null }
     else if (piece.ready) ivan.meanwhile = false
   }
   st.last = piece ? piece.j : i                   // the last sentence of this clip
-  const between = !PHONE && st.clipEnd > (st.asked ?? 0) && performance.now() - st.clipEnd < 10000      // reading on from the clip before, not a new Play
+  const between = st.clipEnd > (st.asked ?? 0) && performance.now() - st.clipEnd < 10000      // reading on from the clip before, not a new Play
   st.clipEnd = null
-  const made = piece ? ivanClip(piece.text, my).then(r => PHONE || between ? r : ivanLead(r, piece, my)) : make(i, !hurried(), by)      // this sentence first (v29: never queued), then the ones after it
+  const made = piece ? ivanClip(piece.text, my).then(r => between ? r : ivanLead(r, piece, my)) : make(i, !hurried(), by)      // this sentence first (v29: never queued), then the ones after it
   ahead(i)
   // v5 (R6): an honest clock while the voice is made, never a frozen line
   const t0 = performance.now()
@@ -627,7 +634,7 @@ async function playAt(i, from = -1) {
   let r
   // v47: the clone is not waited for without end; the clip it is still making is kept for the next reading
   const spare = prefs.engine === 'local' && !st.standIn && status.edge?.up
-  const slowly = !PHONE && piece && !piece.ready && under()       // v57, the Mac: he is not waited for without end either
+  const slowly = piece && !piece.ready && under()       // v57, the phone from 56.15: he is not waited for without end either
   let late = 0
   try {
     r = await (spare || slowly ? Promise.race([made, new Promise(ok => { late = setTimeout(ok, hurried() ? 3000 : slowly && between ? BETWEEN : patience(piece?.text ?? s.text), { ok: false, slow: true, error: 'the cloned voice is too slow' }) })]) : made)
